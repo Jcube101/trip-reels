@@ -2,6 +2,9 @@
 
 Every command is  python reel.py <command> <trip>/<reel> [...]
 
+  Where it stands (free)
+    status                       dates, footage, how much is scored and what the rest costs, shots, versions, build
+
   Look (free)
     sheets                       numbered frame sheets of every video and photo
     look V48 [60 120]            one video in detail: up to 84 frames, or just seconds 60 to 120
@@ -40,7 +43,7 @@ LYRIA = "lyria-4"
 LYRIA_USD = 0.10            # per track, checked 1 Jan 2027
 DECISION = "gemini-decision-2"
 DECISION_USD = 0.10         # per million input tokens, output is free, checked 2 Jan 2027
-TOKENS_EACH = 1500          # rough guess per moment for the estimate; the real number is printed after a run
+TOKENS_EACH = 2000          # per moment, for the estimate. The first real run (905 moments, 2 Jan 2027) used about 1,980
 MOMENT = 4.0                # seconds of video scored together, as three frames side by side
 
 # The standard questions. Names are what `find` uses. Changing a question means paying to ask it again.
@@ -111,6 +114,9 @@ class Reel:
         trip, _, reel = name.replace("\\", "/").strip("/").partition("/")
         self.name, self.slug = name, reel
         self.dir = ROOT / "trips" / trip / reel
+        for f in (ROOT / "trips" / trip / "trip.json", self.dir / "reel.json"):
+            if not f.exists():
+                sys.exit(f"No {f.relative_to(ROOT).as_posix()} yet. See RUNBOOK.md: start a reel, or add a new trip.")
         self.trip = json.loads((ROOT / "trips" / trip / "trip.json").read_text(encoding="utf8"))
         self.spec = json.loads((self.dir / "reel.json").read_text(encoding="utf8"))
         self.shots = self.spec.get("shots", [])
@@ -271,10 +277,19 @@ def post(url, body, key, tries=5):
             raise RuntimeError(f"Google said {e.code}: {e.read().decode(errors='replace')[:400]}")
 
 
+def cost(moment_count):
+    """Estimated dollars to score this many moments."""
+    return moment_count * TOKENS_EACH * DECISION_USD / 1e6
+
+
+def dollars(usd):
+    return "nothing" if usd == 0 else "under $0.01" if usd < .01 else f"about ${usd:.2f}"
+
+
 def agree(what, usd, a):
     """Show the cost and get a yes. Returns the API key, or None."""
     key = os.environ.get("GEMINI_API_KEY") or sys.exit("Add GEMINI_API_KEY to .env first (paid tier).")
-    print(f"{what}: {'under $0.01' if usd < .01 else f'about ${usd:.2f}'}.", flush=True)
+    print(f"{what}: {dollars(usd)}.", flush=True)
     if a.yes:
         return key
     try:
@@ -313,19 +328,25 @@ def pictures(reel, item):
     return out
 
 
-def score(reel, questions, a):
-    """Ask only what hasn't been asked before. Saves as it goes, so a stopped run loses nothing."""
-    scores = load_scores(reel)
+def unscored(scores, labels, questions):
+    """(item, moment start, questions not yet asked) for every moment in the reel's dates still missing an answer."""
     todo = []
-    for item in reel.labels.values():
+    for item in labels.values():
         for start in moments(item):
             missing = [q for q in questions if q not in scores.get(item["id"], {}).get(f"{start:g}", {})]
             if missing:
                 todo.append((item, start, missing))
+    return todo
+
+
+def score(reel, questions, a):
+    """Ask only what hasn't been asked before. Saves as it goes, so a stopped run loses nothing."""
+    scores = load_scores(reel)
+    todo = unscored(scores, reel.labels, questions)
     todo = todo[:a.limit] if a.limit else todo
     if not todo:
         return True
-    key = agree(f"{len(todo)} moments, {len(questions)} question{'s' if len(questions) > 1 else ''}", len(todo) * TOKENS_EACH * DECISION_USD / 1e6, a)
+    key = agree(f"{len(todo)} moments, {len(questions)} question{'s' if len(questions) > 1 else ''}", cost(len(todo)), a)
     if not key:
         return False
     lock, used, done, failed = threading.Lock(), [0], [0], []
@@ -427,6 +448,35 @@ def cmd_ask(reel, a):
 
 def cmd_find(reel, a):
     show_best(reel, [t.lower() for t in a.spots])
+
+
+# ---------- where it stands ----------
+
+def cmd_status(reel, a):
+    """Everything free to know about a reel, including one with no shots yet. Sends nothing anywhere."""
+    videos = [i for k, i in reel.labels.items() if k[0] == "V"]
+    total = sum(len(moments(i)) for i in reel.labels.values())
+    todo = len(unscored(load_scores(reel), reel.labels, QUESTIONS))
+    print(f"{reel.spec.get('title', reel.slug)}: {reel.spec['from']} to {reel.spec['to']}")
+    print(f"Footage:  {len(videos)} videos ({sum(i['dur'] for i in videos) / 60:.0f} minutes), {len(reel.labels) - len(videos)} photos")
+    print(f"Scored:   {total - todo} of {total} moments. Not scored: {todo}. To finish: {dollars(cost(todo))}" +
+          (" (run tag once Job agrees)" if todo else ""))
+    _, length = timeline(reel.shots)
+    print(f"Shots:    {len(reel.shots)}, {length:g} seconds" if reel.shots else "Shots:    none yet")
+    files = version_files(reel)
+    if files:
+        v = json.loads(files[-1].read_text(encoding="utf8"))
+        same = "the current cut" if v["shots"] == reel.shots else "the cut has changed since (save to keep it)"
+        print(f"Version:  {files[-1].stem} of {len(files)}, {v['saved']}, \"{v['note']}\". That's {same}")
+    else:
+        print("Version:  none saved yet")
+    silent = reel.out / f"{reel.slug}-silent.mp4"
+    if not silent.exists():
+        print("Silent:   not built yet")
+    elif silent.stat().st_mtime < (reel.dir / "reel.json").stat().st_mtime:
+        print("Silent:   older than reel.json. If the shots changed, run cut and build again")
+    else:
+        print("Silent:   up to date with reel.json")
 
 
 # ---------- edit ----------

@@ -1,6 +1,6 @@
 # CLAUDE.md: trip-reels
 
-Context for AI assistants working in this repo. What it does: [README.md](README.md). File formats: [SPEC.md](SPEC.md). What's next: [ROADMAP.md](ROADMAP.md). Traps: [LEARNINGS.md](LEARNINGS.md).
+Context for AI assistants working in this repo. What it does: [README.md](README.md). How to do things: [RUNBOOK.md](RUNBOOK.md). File formats: [SPEC.md](SPEC.md). What's next: [ROADMAP.md](ROADMAP.md). Traps: [LEARNINGS.md](LEARNINGS.md).
 
 ## How to work with Job
 - He is overwhelmed by the volume of footage. **Never ask him to browse.** You look, you pick, he reacts.
@@ -18,8 +18,9 @@ Context for AI assistants working in this repo. What it does: [README.md](README
 7. Before he posts, remind him to check that people in the shots are fine with it, and who took any WhatsApp photo. Flag nightclub footage rather than including it.
 
 ## Who does what
-- **Editing a reel:** the `video-editor` agent, run as the main session (`claude --agent video-editor`). It edits reels and doesn't change the tool.
-- **Building the tool:** any other session.
+- **Design and review:** in a claude.ai chat with Job.
+- **Building the tool:** in Claude Code, in any session except the editor.
+- **Reels, new or existing:** the `video-editor` agent, run as the main session (`claude --agent video-editor`). It's Job's one way in. It only edits reels and never changes the tool. It starts new reels by following `.claude/commands/new-reel.md`.
 - **Gemini looks first, Claude looks second.** Gemini Decision 2 scores everything for cents. Claude views only the shortlist, because images use up Job's Claude allowance.
 - Decision 2 only returns scores for yes/no questions. It can't describe a clip, and a score is a hint, not a fact.
 

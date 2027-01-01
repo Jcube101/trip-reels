@@ -12,6 +12,8 @@
 | Lyria ignores exact timings (from Craft Studio) | Length and structure are only hints in the prompt | Ask for 45 s, trim to the reel, and use `music_start` to line up the beat |
 | Looking at footage with Claude gets expensive | Every frame sheet is an image in the conversation | Gemini scores everything once; Claude views a shortlist |
 | A "catalogue" describing every clip wasn't possible with Decision 2 | It returns scores, not words | Ask questions instead. `ask` covers what a description would have missed |
+| `tag` won't run on a fresh setup | It needs OpenCV, NumPy and Pillow, from `requirements.txt`, to make the pictures it sends | Run `python -m pip install -r requirements.txt` before `tag`. `reel.py` now checks first and says so |
+| The cost estimate for `tag` was low | It guessed 1,500 tokens a moment; the real run used about 1,980 | `TOKENS_EACH` is 2,000. Check it again against the printed total after big runs |
 | `TRIP_DIR` would have pointed every trip at Thailand | It overrode `trip.json` | The trip's own folder comes first |
 
 ## Decisions
