@@ -10,7 +10,8 @@ Every reel explains itself. See [how the Bangkok reel was made](trips/thailand-2
 
 ```mermaid
 flowchart LR
-  W[("Trip folder<br/>originals + Wander's small copies")] --> S["sheets, close<br/>numbered frames"]
+  W[("Trip folder<br/>originals + Wander's small copies")] --> G["tag, ask<br/>Gemini scores every moment"]
+  G --> S["find, look, close<br/>only the promising ones"]
   S --> C{{"Claude picks shots<br/>and says why"}}
   C --> J["reel.json"]
   J --> B["cut, build, cover"]
@@ -29,23 +30,35 @@ Needs Python 3.9+, FFmpeg on the PATH, and a trip already built with Wander.
 
 ```powershell
 pip install -r requirements.txt
-copy .env.example .env    # only needed for music
+copy .env.example .env    # needed for scoring and music
 ```
 
-## Make a reel
+## Edit a reel by talking to it
 
-With Claude Code: open this folder and type `/new-reel`. By hand:
+```powershell
+cd C:\Users\jobjo\Github\trip-reels
+claude --agent video-editor
+```
 
-| Step | Command (`python reel.py ...`) | You get |
+Then say what you think: "12 is boring", "look closer at the Jenga video", "something calmer before karaoke", "go back to yesterday's version". It looks at the footage, shows you options to watch, and re-cuts.
+
+## Start a new reel
+
+Open Claude Code in this folder and type `/new-reel`. It pitches ideas and waits for you to pick.
+
+## By hand
+
+`python reel.py --help` lists everything. All take `<trip>/<reel>`, such as `thailand-2026/bangkok`.
+
+| To | Commands | Cost |
 |---|---|---|
-| 1 | `sheets thailand-2026/bangkok` | Numbered sheets of every video and photo |
-| 2 | `close thailand-2026/bangkok V18@128` | A closer look at one moment |
-| 3 | Edit `reel.json` | The chosen shots, each with a reason |
-| 4 | `cut`, then `build` | A silent reel and a natural-sound one |
-| 5 | `cover` | The cover image |
-| 6 | `compose` | Music from Lyria. Shows the cost and asks first |
-| 7 | `music` | One finished reel per track |
-| 8 | `story` | `STORY.md` and a storyboard picture |
+| Look at footage | `sheets`, `look`, `close` | Free |
+| Score it, then ask it anything | `tag`, `ask` | Cents, asks first |
+| Search the scores | `find smiling street no-night` | Free |
+| Edit | `show`, `swap`, `add`, `drop`, `move`, `try`, `preview` | Free |
+| Keep and go back | `save`, `versions`, `restore` | Free |
+| Finish | `cut`, `build`, `cover`, `story` | Free |
+| Music | `compose`, then `music` | $0.10 a track, asks first |
 
 **To use your own music,** drop any audio file into the reel's `music` folder and run `music` again.
 

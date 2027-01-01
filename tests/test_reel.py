@@ -32,6 +32,17 @@ class Rules(unittest.TestCase):
         self.assertEqual(reel.find_audio(reply), "QUJD")
         self.assertIsNone(reel.find_audio({"steps": []}))
 
+    def test_moments(self):
+        self.assertEqual(reel.moments({"type": "video", "dur": 9.0}), [0, 4])
+        self.assertEqual(reel.moments({"type": "video", "dur": 1.0}), [0])
+        self.assertEqual(reel.moments({"type": "photo"}), [0])
+
+    def test_rank_wants_every_term(self):
+        labels = {"V0": {"id": "a"}, "V1": {"id": "b"}}
+        scores = {"a": {"0": {"smiling": .9, "night": .9}, "4": {"smiling": .8, "night": .1}}, "b": {"0": {"smiling": .2, "night": 0}}}
+        best = reel.rank(scores, labels, ["smiling", "no-night"])[0]
+        self.assertEqual((best[2], best[3]), ("V0", 4.0))
+
 
 if __name__ == "__main__":
     unittest.main()

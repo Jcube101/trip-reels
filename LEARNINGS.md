@@ -10,8 +10,12 @@
 | The reel looked horizontal in the Claude app | The player adds side bars | Check the file's real size, or watch it on a phone |
 | FFmpeg refused `afade` lengths like `.06` | It wants a leading zero there | Write `0.06` |
 | Lyria ignores exact timings (from Craft Studio) | Length and structure are only hints in the prompt | Ask for 45 s, trim to the reel, and use `music_start` to line up the beat |
+| Looking at footage with Claude gets expensive | Every frame sheet is an image in the conversation | Gemini scores everything once; Claude views a shortlist |
+| A "catalogue" describing every clip wasn't possible with Decision 2 | It returns scores, not words | Ask questions instead. `ask` covers what a description would have missed |
+| `TRIP_DIR` would have pointed every trip at Thailand | It overrode `trip.json` | The trip's own folder comes first |
 
 ## Decisions
+- **The editor is a main session, not a subagent.** A subagent can't hold a back-and-forth; it does one job and reports.
 - **Separate from Wander.** Wander keeps everything, for friends, in a public repo. This throws most of it away, for everyone, in a private one.
 - **FFmpeg, not FilmCraft, for now.** FilmCraft is alpha and not yet tested on this footage.
-- **No agent.** The steps are fixed, and the two judgement calls (ideas and drafts) are Job's.
+- **No autonomous agent.** The editor talks and proposes; Job decides.
