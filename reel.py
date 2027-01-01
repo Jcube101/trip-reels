@@ -28,7 +28,7 @@ Every command is  python reel.py <command> <trip>/<reel> [...]
 
 The trip folder is only ever read. Everything written goes to trips/<trip>/<reel>/ and work/.
 """
-import argparse, base64, datetime, json, os, re, subprocess, sys, threading, time, urllib.error, urllib.request
+import argparse, base64, datetime, importlib.util, json, os, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -274,7 +274,7 @@ def post(url, body, key, tries=5):
 def agree(what, usd, a):
     """Show the cost and get a yes. Returns the API key, or None."""
     key = os.environ.get("GEMINI_API_KEY") or sys.exit("Add GEMINI_API_KEY to .env first (paid tier).")
-    print(f"{what}: about ${usd:.2f}.", flush=True)
+    print(f"{what}: {'under $0.01' if usd < .01 else f'about ${usd:.2f}'}.", flush=True)
     if a.yes:
         return key
     try:
@@ -716,6 +716,16 @@ def cmd_story(reel, a):
     print("STORY.md and storyboard written")
 
 
+def check_setup():
+    """Say what's missing in plain words, before any work or cost."""
+    missing = [m for m in ("cv2", "numpy", "PIL") if importlib.util.find_spec(m) is None]
+    if missing:
+        sys.exit("Some Python libraries aren't installed yet. Run this once, then try again:\n"
+                 "    python -m pip install -r requirements.txt")
+    if not shutil.which("ffmpeg"):
+        sys.exit("FFmpeg isn't on the PATH. Install it, open a new terminal and try again.")
+
+
 def main():
     load_env()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -730,6 +740,7 @@ def main():
     need = {"look": 1, "close": 1, "ask": 1, "find": 1, "drop": 1, "move": 2, "swap": 2, "add": 2, "try": 1, "restore": 1}.get(a.command, 0)
     if len(a.spots) < need:
         p.error(f"{a.command} needs more. See python reel.py --help")
+    check_setup()
     globals()["cmd_" + a.command](Reel(a.reel), a)
 
 
