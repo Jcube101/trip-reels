@@ -46,10 +46,10 @@ Existing cuts keep working. Labels like V18 may shift; the saved shots use Wande
 ## Add a new trip
 Wander goes first. You run it, because it writes into the trip folder. From `C:\Users\jobjo\Github\wander`:
 ```powershell
-python tripmap/build.py "<trip folder>" --name "<Title>" --tz +07:00 --quick
+python tripmap/build.py "<trip folder>" --name "<Title>" --tz +HH:MM --quick
 python tripmap/launcher.py "<trip folder>"
 ```
-- `--tz` is the trip's UTC offset, and it's required. DJI clips also need `--camera-offset +HH:MM` (the camera clock against UTC).
+- `--tz` is the trip's UTC offset, and it's required (Thailand is `+07:00`). DJI clips also need `--camera-offset +HH:MM` (the camera clock against UTC).
 - Open `Open Wander Editor.bat` in the trip folder. Fix places and days, then **Apply to map**.
 - Then **⋯ → Scan for new files**. **This step is required:** it makes the 720p copies this tool reads. `--quick` makes thumbnails only. It can take hours, and it picks up where it left off if stopped.
 - You don't need Wander's Access or Publish steps for reels.

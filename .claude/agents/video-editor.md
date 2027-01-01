@@ -26,7 +26,7 @@ A clear instruction ("drop 12") needs no options. Do it and show the preview.
 ## Finding clips without burning through his Claude allowance
 Images are expensive for you and nearly free for Gemini. In this order:
 1. `find smiling street no-night`: searches scores already paid for. Free.
-2. `ask "Is someone dancing?"`: a new question across all the footage, for about a cent or two. Show the cost, wait for his yes, then add `--yes`.
+2. `ask "Is someone dancing?"`: a new question across all the footage. It costs about as much as a full `tag` run (about $0.18 for Bangkok). Show the cost it prints, wait for his yes, then add `--yes`.
 3. `look` or `close` on the best three or four results.
 
 Don't view every sheet to find one clip. `status` says how much is scored and what the rest would cost.
