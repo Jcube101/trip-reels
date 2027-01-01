@@ -1,0 +1,32 @@
+{
+ "title": "Lost in Alfama",
+ "from": "2025-05-10",
+ "to": "2025-05-11",
+ "story": "A made-up example. One idea: getting lost on purpose. It opens on a wrong turn up a steep lane, climbs through tiles, laundry and a tram squeezing past, and ends on the view that made the climb worth it.",
+ "process": [
+  "**Scored every moment with Gemini** (`tag`), then searched the scores (`find street no-night`, `find water nature`)",
+  "**Asked one narrow question** only of street moments: `ask \"Is a tram in view?\" --where street`",
+  "**Looked closely** at the best dozen moments with `close`, to find the exact start of each shot",
+  "**Every shot lasts a multiple of half a second**, so any 120 BPM track lands on the cuts"
+ ],
+ "left_out": [
+  "**The restaurant video:** lovely, but it needs its sound, so it suits a natural-sound reel.",
+  "**Strangers' faces at the viewpoint:** too close, and they didn't choose to be in it."
+ ],
+ "blind_spots": [
+  "I looked at still frames. I never watched the clips play or heard them.",
+  "Long videos were seen thinly, so a great moment in one could have been missed."
+ ],
+ "cover": {"shot": "V9", "id": "c3d4e5f60718", "in": 6.5},
+ "music": {
+  "bright": "Instrumental only, no vocals. Steady 120 BPM from the very first beat. Warm acoustic guitar and light percussion, sunny and unhurried. 45 seconds."
+ },
+ "music_start": {"bright": 0.25},
+ "shots": [
+  {"shot": "V2", "id": "a1b2c3d4e5f6", "in": 3.0, "d": 2.5, "why": "Opens on the wrong turn: a steep lane going nowhere obvious. A question to start on."},
+  {"shot": "P4", "id": "b2c3d4e5f607", "d": 1.5, "why": "Close on blue tiles. A change of distance after the wide lane.", "sound": {"id": "a1b2c3d4e5f6", "in": 6.0}},
+  {"shot": "V5", "id": "d4e5f6071829", "in": 12.5, "d": 2.0, "why": "The tram squeezes past, almost touching the wall. The first real movement.", "brighten": 1.2},
+  {"shot": "V7", "id": "e5f607182930", "in": 41.0, "d": 1.5, "why": "Laundry overhead. Quiet, between two busy shots."},
+  {"shot": "V9", "id": "c3d4e5f60718", "in": 4.5, "d": 3.0, "why": "The view over the river, held longest. Where the climb was going all along."}
+ ]
+}

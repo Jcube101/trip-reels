@@ -1,9 +1,11 @@
+# Your own trips, reels, preferences and private-words list. Never in git.
+trips/
+# Scores, sheets and cut clips.
+work/
 .env
 .env.*
 !.env.example
-work/
-trips/**/out/
-trips/**/music/
+# Media anywhere, in case it lands outside trips/.
 *.mp4
 *.mov
 *.jpg
@@ -12,6 +14,8 @@ trips/**/music/
 *.heic
 *.mp3
 *.wav
+*.m4a
+# Wander's files, if copied in by mistake.
 trip.js
 overrides.json
 __pycache__/

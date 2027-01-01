@@ -1,20 +1,20 @@
-import contextlib, io, json, os, sys, tempfile, time, unittest
+import contextlib, io, json, sys, tempfile, types, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import reel
 
 ITEMS = [
-    {"id": "b", "type": "video", "day": "2026-01-02", "t": 20, "rel": "b.mp4"},
-    {"id": "a", "type": "video", "day": "2026-01-02", "t": 10, "rel": "a.mp4"},
-    {"id": "p", "type": "photo", "day": "2026-01-02", "t": 15, "rel": "p.jpg"},
-    {"id": "x", "type": "video", "day": "2026-01-02", "t": 5, "rel": "hidden.mp4"},
-    {"id": "y", "type": "video", "day": "2026-01-03", "t": 30, "rel": "next-day.mp4"},
+    {"id": "b", "type": "video", "day": "2025-05-02", "t": 20, "rel": "b.mp4"},
+    {"id": "a", "type": "video", "day": "2025-05-02", "t": 10, "rel": "a.mp4"},
+    {"id": "p", "type": "photo", "day": "2025-05-02", "t": 15, "rel": "p.jpg"},
+    {"id": "x", "type": "video", "day": "2025-05-02", "t": 5, "rel": "hidden.mp4"},
+    {"id": "y", "type": "video", "day": "2025-05-03", "t": 30, "rel": "next-day.mp4"},
 ]
 
 
 class Rules(unittest.TestCase):
     def test_numbers_by_time_within_dates_without_archived(self):
-        got = reel.number_items(ITEMS, "2026-01-02", "2026-01-02", {"hidden.mp4"})
+        got = reel.number_items(ITEMS, "2025-05-02", "2025-05-02", {"hidden.mp4"})
         self.assertEqual({k: v["id"] for k, v in got.items()}, {"V0": "a", "V1": "b", "P0": "p"})
 
     def test_timeline(self):
@@ -50,9 +50,32 @@ class Rules(unittest.TestCase):
         self.assertEqual(todo, [("a", 4.0, ["y"]), ("p", 0.0, ["x", "y"])])
 
     def test_cost(self):
-        self.assertAlmostEqual(reel.cost(905), 0.181)
+        self.assertAlmostEqual(reel.cost(1000), 0.2)
         self.assertEqual(reel.dollars(0), "nothing")
-        self.assertEqual(reel.dollars(0.181), "about $0.18")
+        self.assertEqual(reel.dollars(0.2), "about $0.20")
+
+    def test_unscored_can_be_limited_to_some_moments(self):
+        labels = {"V0": {"id": "a", "type": "video", "dur": 8.0}, "P0": {"id": "p", "type": "photo"}}
+        todo = reel.unscored({}, labels, ["x"], only={("a", 4.0)})
+        self.assertEqual([(i["id"], start) for i, start, _ in todo], [("a", 4.0)])
+
+    def test_passing_is_what_find_would_accept(self):
+        labels = {"V0": {"id": "a"}, "V1": {"id": "b"}}
+        scores = {"a": {"0": {"group": .9, "night": .8}, "4": {"group": .9, "night": .2}}, "b": {"0": {"group": .5, "night": .5}}}
+        self.assertEqual(reel.passing(scores, labels, ["group", "night"]), {("a", 0.0), ("b", 0.0)})
+        self.assertEqual(reel.passing(scores, labels, ["group", "no-night"]), {("a", 4.0), ("b", 0.0)})
+
+    def test_unknown_search_term_stops(self):
+        with self.assertRaises(SystemExit) as e:
+            reel.check_terms({"a": {"0": {"group": .9}}}, ["group", "dancing"])
+        self.assertIn("Not scored yet: dancing", str(e.exception))
+
+    def test_picture_ignores_reasons_and_labels(self):
+        a = [{"shot": "V1", "id": "x", "in": 2, "d": 1.5, "why": "opens"}]
+        b = [{"shot": "V7", "id": "x", "in": 2, "d": 1.5, "why": "a better reason"}]
+        self.assertEqual(reel.picture(a), reel.picture(b))
+        self.assertNotEqual(reel.picture(a), reel.picture([{**a[0], "d": 2.0}]))
+        self.assertNotEqual(reel.picture(a), reel.picture([{**a[0], "brighten": 1.2}]))
 
 
 class Status(unittest.TestCase):
@@ -63,15 +86,15 @@ class Status(unittest.TestCase):
         self.old_root, reel.ROOT = reel.ROOT, self.tmp
         folder = self.tmp / "trip-folder"
         (folder / "_tripmap").mkdir(parents=True)
-        items = [{"id": "v1", "type": "video", "day": "2026-10-05", "t": 1, "dur": 12.0, "rel": "v1.mp4", "orig": "v1.mp4"},
-                 {"id": "v2", "type": "video", "day": "2026-10-06", "t": 2, "dur": 4.0, "rel": "v2.mp4", "orig": "v2.mp4"},
-                 {"id": "p1", "type": "photo", "day": "2026-10-06", "t": 3, "rel": "p1.jpg", "orig": "p1.jpg"},
-                 {"id": "later", "type": "video", "day": "2026-10-20", "t": 4, "dur": 40.0, "rel": "l.mp4", "orig": "l.mp4"}]
+        items = [{"id": "v1", "type": "video", "day": "2025-05-10", "t": 1, "dur": 12.0, "rel": "v1.mp4", "orig": "v1.mp4"},
+                 {"id": "v2", "type": "video", "day": "2025-05-11", "t": 2, "dur": 4.0, "rel": "v2.mp4", "orig": "v2.mp4"},
+                 {"id": "p1", "type": "photo", "day": "2025-05-11", "t": 3, "rel": "p1.jpg", "orig": "p1.jpg"},
+                 {"id": "later", "type": "video", "day": "2025-05-20", "t": 4, "dur": 40.0, "rel": "l.mp4", "orig": "l.mp4"}]
         (folder / "_tripmap" / "trip.js").write_text("window.TRIP = " + json.dumps({"items": items}) + ";", encoding="utf8")
         self.dir = self.tmp / "trips" / "t" / "r"
         self.dir.mkdir(parents=True)
         (self.tmp / "trips" / "t" / "trip.json").write_text(json.dumps({"title": "T", "folder": str(folder)}), encoding="utf8")
-        self.spec = {"title": "Koh Tao", "from": "2026-10-05", "to": "2026-10-06"}
+        self.spec = {"title": "Alfama", "from": "2025-05-10", "to": "2025-05-11"}
         self.write_spec()
         all_answers = {q: .5 for q in reel.QUESTIONS}
         scores = {"v1": {"0": all_answers, "4": all_answers, "8": {"smiling": .5}}, "later": {"0": all_answers}}
@@ -92,7 +115,7 @@ class Status(unittest.TestCase):
 
     def test_new_reel_with_no_shots(self):
         got = self.status()
-        self.assertIn("2026-10-05 to 2026-10-06", got)
+        self.assertIn("2025-05-10 to 2025-05-11", got)
         self.assertIn("2 videos", got)
         self.assertIn("1 photos", got)
         # v1 has 3 moments (one half-asked), v2 one, p1 one; `later` is outside the dates
@@ -101,28 +124,77 @@ class Status(unittest.TestCase):
         self.assertIn("Version:  none saved yet", got)
         self.assertIn("Silent:   not built yet", got)
 
-    def test_versions_and_a_stale_build(self):
+    def test_versions_and_the_build_record(self):
         self.spec["shots"] = [{"shot": "V0", "id": "v1", "in": 0, "d": 2.0, "why": "opens"}]
         self.write_spec()
         (self.dir / "versions").mkdir()
-        (self.dir / "versions" / "v1.json").write_text(json.dumps({"note": "first cut", "saved": "2027-01-02", "shots": self.spec["shots"]}), encoding="utf8")
+        (self.dir / "versions" / "v1.json").write_text(json.dumps({"note": "first cut", "saved": "2025-06-01", "shots": self.spec["shots"]}), encoding="utf8")
         (self.dir / "out").mkdir()
-        silent = self.dir / "out" / "r-silent.mp4"
-        silent.write_bytes(b"")
-        past = time.time() - 60
-        os.utime(silent, (past, past))
+        (self.dir / "out" / "r-silent.mp4").write_bytes(b"")
         got = self.status()
         self.assertIn("Shots:    1, 2 seconds", got)
-        self.assertIn('v1 of 1, 2027-01-02, "first cut". That\'s the current cut', got)
-        self.assertIn("older than reel.json", got)
-        os.utime(silent, None)
-        self.assertIn("Silent:   up to date", self.status())
+        self.assertIn('v1 of 1, 2025-06-01, "first cut". That\'s the current cut', got)
+        self.assertIn("Silent:   built before builds recorded their shots", got)
+
+        reel.record_build(reel.Reel("t/r"))
+        self.assertIn("Silent:   up to date with the shots", self.status())
+
+        self.spec["shots"][0]["why"] = "a better reason"      # words only: the picture is the same
+        self.write_spec()
+        self.assertIn("Silent:   up to date with the shots", self.status())
+
+        self.spec["shots"][0]["d"] = 2.5
+        self.write_spec()
+        self.assertIn("from different shots. Run cut and build again", self.status())
+
+    def test_ask_where_asks_only_moments_that_pass(self):
+        scores = json.loads((self.tmp / "work" / "t" / "scores.json").read_text(encoding="utf8"))
+        scores["v1"]["4"]["group"] = .9
+        scores["v1"]["4"]["night"] = .9
+        scores["v1"]["0"]["group"] = .2                           # the other moment fails the search
+        (self.tmp / "work" / "t" / "scores.json").write_text(json.dumps(scores), encoding="utf8")
+        asked = {}
+
+        def fake_score(r, questions, a, only=None, scores=None):
+            asked["only"] = only
+            return False                                           # as if the user said no: nothing is sent
+        real, reel.score = reel.score, fake_score
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                reel.cmd_ask(reel.Reel("t/r"), types.SimpleNamespace(spots=["Is someone dancing?"], where=["group", "night"], yes=False, limit=None))
+        finally:
+            reel.score = real
+        self.assertEqual(asked["only"], {("v1", 4.0)})
+        self.assertIn("1 of 5 moments pass `find group night`", out.getvalue())
+
+    def test_status_needs_no_image_libraries(self):
+        self.assertIn("status", reel.NO_SETUP)
 
     def test_missing_reel_json_says_what_to_do(self):
         (self.dir / "reel.json").unlink()
         with self.assertRaises(SystemExit) as e:
             reel.Reel("t/r")
         self.assertIn("RUNBOOK.md", str(e.exception))
+
+
+
+class Examples(unittest.TestCase):
+    """examples/ is what strangers copy, so it has to follow the rules reel.py and SPEC.md set."""
+    base = Path(__file__).resolve().parents[1] / "examples" / "lisbon-2025"
+
+    def test_trip(self):
+        trip = json.loads((self.base / "trip.json").read_text(encoding="utf8"))
+        self.assertEqual(set(trip), {"title", "folder"})
+
+    def test_reel(self):
+        spec = json.loads((self.base / "alfama" / "reel.json").read_text(encoding="utf8"))
+        for key in ("title", "from", "to", "story", "shots", "cover"):
+            self.assertIn(key, spec)
+        self.assertEqual(reel.off_beat(spec["shots"]), [])
+        self.assertTrue(all(s["why"] and s["id"] for s in spec["shots"]))
+        self.assertTrue(set(spec.get("music_start", {})) <= set(spec.get("music", {})))
+        self.assertEqual(reel.picture(spec["shots"])[2], {"id": "d4e5f6071829", "in": 12.5, "d": 2.0, "brighten": 1.2})
 
 
 if __name__ == "__main__":
