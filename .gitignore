@@ -2,8 +2,10 @@
 .env.*
 !.env.example
 work/
-reels/**/*.mp4
-reels/**/*.mov
+trips/**/out/
+trips/**/music/
+*.mp4
+*.mov
 *.jpg
 *.jpeg
 *.png
@@ -11,6 +13,5 @@ reels/**/*.mov
 *.mp3
 *.wav
 trip.js
-trip.json
 overrides.json
 __pycache__/
