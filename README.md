@@ -44,7 +44,9 @@ Then say what you think: "12 is boring", "look closer at the Jenga video", "some
 
 ## Start a new reel
 
-Open Claude Code in this folder and type `/new-reel`. It pitches ideas and waits for you to pick.
+The same way in: run `claude --agent video-editor` and say "new reel for Koh Tao". It checks the footage is scored (asking before it spends anything), pitches ideas and waits for you to pick.
+
+Step-by-step for everything else (setup, new footage, a new trip, posting, going back a version, errors, costs): [RUNBOOK.md](RUNBOOK.md).
 
 ## By hand
 
@@ -52,6 +54,7 @@ Open Claude Code in this folder and type `/new-reel`. It pitches ideas and waits
 
 | To | Commands | Cost |
 |---|---|---|
+| See where a reel stands | `status` | Free |
 | Look at footage | `sheets`, `look`, `close` | Free |
 | Score it, then ask it anything | `tag`, `ask` | Cents, asks first |
 | Search the scores | `find smiling street no-night` | Free |
@@ -66,4 +69,4 @@ Finished files land in `trips/<trip>/<reel>/out/`. Photos, videos and music neve
 
 ## More
 
-[SPEC](SPEC.md) · [ROADMAP](ROADMAP.md) · [LEARNINGS](LEARNINGS.md) · [CONTRIBUTING](CONTRIBUTING.md) · [CLAUDE](CLAUDE.md)
+[RUNBOOK](RUNBOOK.md) · [SPEC](SPEC.md) · [ROADMAP](ROADMAP.md) · [LEARNINGS](LEARNINGS.md) · [CONTRIBUTING](CONTRIBUTING.md) · [CLAUDE](CLAUDE.md)

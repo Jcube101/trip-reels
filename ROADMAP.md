@@ -7,10 +7,11 @@
 - [x] `STORY.md`: every reel explains itself
 - [x] Bangkok music: three Lyria tracks made. Job will use a song from Instagram instead, so silent is the main output
 - [x] The editor: `video-editor` agent, previews, options to watch, versions and undo (2 Jan 2027)
-- [x] Search by Gemini Decision 2: `tag`, `ask`, `find`. Tested against a stand-in, not yet against Google
+- [x] Search by Gemini Decision 2: `tag`, `ask`, `find`
+- [x] First real scoring run: all of Bangkok, 905 moments, about $0.18 (about 1,980 tokens a moment) (2 Jan 2027)
+- [x] One way in: the editor starts new reels too; `status`; RUNBOOK.md
 
 ## Now
-- [ ] First real scoring run: `tag thailand-2026/bangkok --limit 10`, then all of it
 - [ ] First editing session: Job's notes on the Bangkok clips
 - [ ] Post Bangkok
 
