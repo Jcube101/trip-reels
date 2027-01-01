@@ -13,7 +13,7 @@ copy .env.example .env
 - Put `TRIPS_ROOT` in `.env`: the folder that holds all your trip folders, such as `D:/`. Check it with `python reel.py trips`.
 - Put `GEMINI_API_KEY` in `.env` (paid tier). Only scoring and music need it.
 - FFmpeg has to be on the PATH. `ffmpeg -version` should answer.
-- Optional, for `polish`: put `POLISH_APP` in `.env`, the full path of the editing app's command-line program.
+- Optional, for `polish`: put `POLISH_APP` in `.env`, the full path of [FilmCraft](https://getartcraft.com/apps/filmcraft)'s `filmcraft-cli`. It's alpha software; tested with 0.21.1.
 - Optional: put lasting preferences in `trips/preferences.md` (see README).
 - Check it all works: `python reel.py status <trip>/<reel>`
 
@@ -147,8 +147,8 @@ What was scored is saved. Running it again carries on and only pays for the rest
 **`Using the plain cut of V18, without ...`**
 That shot's `polish` didn't work, and the message says why. The reel is still fine to build. Fix the cause and run `cut` again, or remove it with `polish <trip>/<reel> <shot> off`.
 
-**`The polish app isn't set up`** or **`Can't find the polish app. Tried: ...`**
-Set `POLISH_APP` in `.env` to the full path of the editing app's command-line program.
+**`FilmCraft isn't set up`** or **`Can't find FilmCraft. Tried: ...`**
+Set `POLISH_APP` in `.env` to the full path of `filmcraft-cli`.
 
 **`No V18 in this reel's dates.`**
 Labels depend on the reel's dates. Run `show` to see the current ones.

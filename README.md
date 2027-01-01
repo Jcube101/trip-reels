@@ -45,7 +45,7 @@ Tested on **Windows only** (PowerShell). It's plain Python and FFmpeg, so macOS 
 5. In `.env`, set `TRIPS_ROOT` to the folder that holds all your trip folders, such as `D:/`.
 6. For scoring and music only: put a Google AI Studio key in `.env` as `GEMINI_API_KEY`. Use the paid tier: on the free tier, Google can use what you send to improve its products.
 
-7. Optional: `POLISH_APP` in `.env`, the command-line program of a video editing app that `polish` can drive. It fixes single shots: less wind noise, half speed, a brighter face. It was built for one particular app's commands (see `PolishApp` in `reel.py`), so another app would need changes there. Everything else works without it.
+7. Optional: [FilmCraft](https://getartcraft.com/apps/filmcraft), a free video editor that `polish` uses to fix single shots: less wind noise, half speed, a brighter face. You never open it; `polish` runs it in the background. Put the full path of `filmcraft-cli` in `.env` as `POLISH_APP`. It's alpha software, so expect changes: tested with version 0.21.1 on Windows only. Everything else works without it, and if it fails you get the plain cut.
 
 ## Quick start
 
@@ -71,7 +71,7 @@ Put lasting preferences in `trips/preferences.md`, one line each, and the skill 
 
 - **Google Gemini sees your footage when you score it.** `tag` and `ask` send small frames from your videos (three 360x640 frames per 4-second moment) and Wander's small copy of each photo to Google's Gemini API. Nothing is sent until you agree to the cost shown. `compose` sends only the text of music prompts.
 - **Claude sees the frames it looks at.** When Claude Code views a sheet, close-up or search result, those images go to Anthropic as part of the conversation. It searches Gemini's scores first so it looks at as few as possible.
-- **`polish` runs on your computer.** The editing app gets short extracts, never your originals.
+- **`polish` runs on your computer.** FilmCraft gets short extracts, never your originals.
 - **Nothing else.** Your originals, cuts, scores and `trips/` stay on your computer, and `trips/` and `work/` are gitignored. Claude never posts anything. You do.
 
 ## What costs money
@@ -96,7 +96,7 @@ Each shows the cost and asks first, and nothing is ever scored twice. Everything
 | Score it, then ask it anything | `tag`, `ask` | Cents, asks first |
 | Search the scores | `find smiling street no-night` | Free |
 | Edit | `show`, `swap`, `add`, `drop`, `move`, `try`, `preview` | Free |
-| Fix one shot, with a before-and-after | `polish` (needs a separate editing app) | Free |
+| Fix one shot, with a before-and-after | `polish` (needs FilmCraft, optional) | Free |
 | Keep and go back | `save`, `versions`, `restore`, `backup` | Free |
 | Finish | `cut`, `build`, `cover`, `story` | Free |
 | Music | `compose`, then `music` | $0.10 a track, asks first |
