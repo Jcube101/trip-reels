@@ -14,7 +14,8 @@
 | A "catalogue" describing every clip wasn't possible with Decision 2 | It returns scores, not words | Ask questions instead. `ask` covers what a description would have missed |
 | `tag` won't run on a fresh setup | It needs OpenCV, NumPy and Pillow, from `requirements.txt`, to make the pictures it sends | Run `python -m pip install -r requirements.txt` before `tag`. `reel.py` now checks first and says so |
 | The cost estimate for `tag` was low | It guessed 1,500 tokens a moment; the real run used about 1,980 | `TOKENS_EACH` is 2,000. Check it again against the printed total after big runs |
-| `TRIP_DIR` would have pointed every trip at the first one | It overrode `trip.json` | The trip's own folder comes first |
+| `TRIP_DIR` could point a trip at another trip's footage | It named one trip's folder, and stood in for any folder that wasn't there | `TRIPS_ROOT` holds all trips, each `trip.json` names its own, and a missing folder stops the command |
+| A folder name in `trip.json` would have switched off `backup`'s "not inside a trip folder" check | A bare name was resolved against the current folder | Every use of `folder` goes through `trip_folder()` |
 | `status` said a build was out of date after editing only a `why` | It compared file times | `build` records its shots; `status` compares the ones that change the picture |
 | `status` refused to run without OpenCV | Every command checked for the image libraries | Commands that only read JSON skip the check |
 | Asking a new question cost as much as a full `tag` | It asked every moment | `ask --where` asks only moments that pass a search |

@@ -25,7 +25,11 @@ All of `trips/` is gitignored and stays on your computer. [examples/lisbon-2025/
 | Field | Meaning |
 |---|---|
 | `title` | Trip name |
-| `folder` | Trip folder. `TRIP_DIR` in `.env` is used only when this folder isn't there |
+| `folder` | The trip folder: its name under `TRIPS_ROOT` (from `.env`), or a full path |
+
+If the folder isn't there, every command that takes a reel stops and says which path it tried. It never falls back to another folder.
+
+`trips` lists the folders directly under `TRIPS_ROOT` that contain `_tripmap/trip.js`, and matches them to each `trip.json` by path. It looks one level down only.
 
 ## `trips/<trip>/<reel>/reel.json`
 | Field | Meaning |

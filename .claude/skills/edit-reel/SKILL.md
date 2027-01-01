@@ -11,7 +11,7 @@ Work with `python reel.py <command> <trip>/<reel>`. `python reel.py --help` list
 ## First
 1. **Read `trips/preferences.md` if it exists.** It holds the user's lasting preferences (sound, words on screen, what to leave out). They override the defaults below. If it doesn't exist, use the defaults.
 2. **Find the reel.** Every reel is `trips/<trip>/<reel>/reel.json`. If the user named one, use it. If not: with none, offer to start one; with one, use it; with several, list them newest first and recommend the most recently changed.
-3. **A new reel** ("new reel for Porto"): follow [new-reel.md](new-reel.md), in this folder. The steps are only there.
+3. **A new reel** ("new reel for Porto"): `python reel.py trips` finds the trip's folder. Follow [new-reel.md](new-reel.md), in this folder. The steps are only there.
 4. **An existing reel:** run `status` (free). Tell the user in two lines where it stands. If moments aren't scored, say how many and the cost it prints, and wait for a yes before `tag`. Then `show`, and ask what they'd like to change.
 
 ## Hard rules

@@ -1,5 +1,6 @@
-import contextlib, io, json, sys, tempfile, types, unittest
+import contextlib, io, json, os, sys, tempfile, types, unittest
 from pathlib import Path
+from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import reel
 
@@ -177,6 +178,95 @@ class Status(unittest.TestCase):
             reel.Reel("t/r")
         self.assertIn("RUNBOOK.md", str(e.exception))
 
+
+class TripFolders(unittest.TestCase):
+    """`folder` is a name under TRIPS_ROOT or a full path, and a missing one never becomes another trip."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.all = self.tmp / "all trips"
+        for name in ("Lisbon 2025", "Porto 2026"):
+            (self.all / name / "_tripmap" / "media").mkdir(parents=True)
+            (self.all / name / "_tripmap" / "trip.js").write_text('window.TRIP = {"items": []};', encoding="utf8")
+        (self.all / "Not built").mkdir()
+        (self.all / "Box" / "Too deep" / "_tripmap").mkdir(parents=True)
+        (self.all / "Box" / "Too deep" / "_tripmap" / "trip.js").write_text("{}", encoding="utf8")
+        for p in (mock.patch.object(reel, "ROOT", self.tmp / "repo"), mock.patch.dict(os.environ, {"TRIPS_ROOT": str(self.all)})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def set_up(self, folder, trip="t"):
+        (self.tmp / "repo" / "trips" / trip / "r").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "repo" / "trips" / trip / "trip.json").write_text(json.dumps({"title": "T", "folder": folder}), encoding="utf8")
+        (self.tmp / "repo" / "trips" / trip / "r" / "reel.json").write_text('{"from": "2025-05-10", "to": "2025-05-11"}', encoding="utf8")
+
+    def stops(self, call, *args):
+        with self.assertRaises(SystemExit) as e:
+            call(*args)
+        return str(e.exception)
+
+    def trips(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            reel.cmd_trips(None)
+        return out.getvalue()
+
+    def test_a_name_or_a_full_path(self):
+        self.set_up("Lisbon 2025")
+        self.assertEqual(reel.Reel("t/r").src, self.all / "Lisbon 2025")
+        self.set_up(str(self.all / "Porto 2026"))
+        with mock.patch.dict(os.environ):
+            del os.environ["TRIPS_ROOT"]                            # a full path doesn't need it
+            self.assertEqual(reel.Reel("t/r").src, self.all / "Porto 2026")
+
+    def test_a_missing_folder_stops_and_never_uses_another(self):
+        self.set_up("Madrid 2024")
+        with mock.patch.dict(os.environ, {"TRIP_DIR": str(self.all / "Porto 2026")}):      # the old setting
+            said = self.stops(reel.Reel, "t/r")
+        self.assertIn(str(self.all / "Madrid 2024"), said)
+        self.assertIn("letter", said)
+
+    def test_a_folder_without_wander_says_so(self):
+        self.set_up("Not built")
+        self.assertIn("Run Wander", self.stops(reel.Reel, "t/r"))
+
+    def test_a_name_needs_trips_root(self):
+        self.set_up("Lisbon 2025")
+        with mock.patch.dict(os.environ):
+            del os.environ["TRIPS_ROOT"]
+            self.assertIn("Add TRIPS_ROOT", self.stops(reel.Reel, "t/r"))
+        with mock.patch.dict(os.environ, {"TRIPS_ROOT": "somewhere"}):
+            self.assertIn("full path", self.stops(reel.Reel, "t/r"))
+
+    @unittest.skipUnless(os.name == "nt", "drive letters are a Windows thing")
+    def test_a_bare_drive_letter_means_the_whole_drive(self):
+        with mock.patch.dict(os.environ, {"TRIPS_ROOT": "Q:"}):
+            self.assertEqual(reel.trip_folder("Lisbon 2025"), Path("Q:/Lisbon 2025"))
+
+    def test_trips_lists_what_wander_built_one_level_down(self):
+        self.set_up("Lisbon 2025", "lisbon-2025")
+        got = self.trips()
+        self.assertIn("Lisbon 2025  ->  set up as trips/lisbon-2025\n", got)
+        self.assertIn("Porto 2026  ->  not set up here yet\n", got)
+        self.assertIn("2 built by Wander", got)
+        self.assertNotIn("Too deep", got)
+        self.assertNotIn("Not built", got)
+
+    def test_trips_matches_full_paths_and_flags_missing_copies(self):
+        self.set_up(str(self.all / "Porto 2026"), "porto")
+        (self.all / "Porto 2026" / "_tripmap" / "media").rmdir()
+        self.assertIn("Porto 2026  ->  set up as trips/porto  (no 720p copies yet", self.trips())
+
+    def test_trips_says_which_root_it_tried(self):
+        with mock.patch.dict(os.environ, {"TRIPS_ROOT": str(self.tmp / "gone")}):
+            self.assertIn(str(self.tmp / "gone"), self.stops(reel.cmd_trips, None))
+
+    def test_backup_still_refuses_a_trip_folder_given_by_name(self):
+        self.set_up("Lisbon 2025")
+        inside = self.all / "Lisbon 2025" / "backup"
+        with mock.patch.dict(os.environ, {"BACKUP_DIR": str(inside)}):
+            self.assertIn("only ever read", self.stops(reel.cmd_backup, None))
+        self.assertFalse(inside.exists())
 
 
 class Backup(unittest.TestCase):
