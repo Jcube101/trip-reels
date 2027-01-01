@@ -14,7 +14,7 @@ All read-only.
 | Field | Meaning |
 |---|---|
 | `title` | Trip name |
-| `folder` | Trip folder. `TRIP_DIR` in `.env` overrides it |
+| `folder` | Trip folder. `TRIP_DIR` in `.env` is used only when this folder isn't there |
 
 ## `trips/<trip>/<reel>/reel.json`
 | Field | Meaning |
@@ -30,9 +30,22 @@ All read-only.
 
 Labels such as V18 depend on the reel's dates and on what is archived in Wander. IDs don't, so old reels keep working.
 
+## Scores, in `work/<trip>/scores.json`
+`{item id: {moment start: {question: 0 to 1}}}`. Shared by every reel of the trip, gitignored, and never paid for twice.
+
+- A **moment** is 4 seconds of video, sent as three frames side by side from Wander's copy. A photo is one moment.
+- `tag` asks the standard questions (`QUESTIONS` in `reel.py`). `ask` adds one of your own, stored as `q-...`.
+- `find a b no-c` ranks moments by their worst term, shows at most two per clip, and hides anything under 50%.
+- Model: `gemini-decision-2`, `POST /v1beta/decisions`. Input tokens only.
+
+## Versions, in `trips/<trip>/<reel>/versions/`
+`v1.json`, `v2.json`...: `note`, `saved`, `shots`. Committed. `restore` saves the current cut before going back.
+
 ## Outputs, in `out/`
 | File | What |
 |---|---|
+| `<reel>-preview.mp4` | Small, quick and numbered. For judging, not posting |
+| `<reel>-options.mp4` | Labelled options from `try` |
 | `<reel>-silent.mp4` | The picture, no sound. Use it when adding a song in Instagram |
 | `<reel>-natural.mp4` | Same picture, real sound |
 | `<reel>-<track>.mp4` | Same picture, one per track in `music/` |

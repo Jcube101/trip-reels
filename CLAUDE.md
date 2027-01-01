@@ -11,11 +11,17 @@ Context for AI assistants working in this repo. What it does: [README.md](README
 ## Hard rules
 1. **The trip folder is read-only.** Never change, move or delete originals or anything Wander made.
 2. **Private repo.** Never commit media, `.env` or Wander's trip data. Nothing from here goes into Wander's public repo.
-3. **Paid calls need a yes each time,** after showing the cost. Only `compose` costs money. Never retry a paid call without asking. Don't use `--yes` unless Job has just agreed to that run.
+3. **Paid calls need a yes each time,** after showing the cost. `compose`, `tag` and `ask` cost money. Never retry a paid call without asking. Don't use `--yes` unless Job has just agreed to that run.
 4. Never print or ask for API keys.
 5. No AI-generated trip footage.
 6. Claude never posts. Job does.
 7. Before he posts, remind him to check that people in the shots are fine with it, and who took any WhatsApp photo. Flag nightclub footage rather than including it.
+
+## Who does what
+- **Editing a reel:** the `video-editor` agent, run as the main session (`claude --agent video-editor`). It edits reels and doesn't change the tool.
+- **Building the tool:** any other session.
+- **Gemini looks first, Claude looks second.** Gemini Decision 2 scores everything for cents. Claude views only the shortlist, because images use up Job's Claude allowance.
+- Decision 2 only returns scores for yes/no questions. It can't describe a clip, and a score is a hint, not a fact.
 
 ## Editing rules that make the music work
 - Shot lengths are multiples of 0.5 s. `build` warns otherwise.

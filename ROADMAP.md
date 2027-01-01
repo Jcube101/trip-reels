@@ -5,11 +5,17 @@
 - [x] Bangkok draft 2: no words, cover image, silent and natural versions
 - [x] One tool for any trip, with stable shot IDs
 - [x] `STORY.md`: every reel explains itself
+- [x] Bangkok music: three Lyria tracks made. Job will use a song from Instagram instead, so silent is the main output
+- [x] The editor: `video-editor` agent, previews, options to watch, versions and undo (2 Jan 2027)
+- [x] Search by Gemini Decision 2: `tag`, `ask`, `find`. Tested against a stand-in, not yet against Google
 
 ## Now
-- [ ] Bangkok music: laid-back, upbeat, dreamy-night. Needs Job to run `compose` on his laptop (about $0.30)
-- [ ] Check each track's tempo and first beat against the cuts; set `music_start` if needed
-- [ ] Job picks one and posts
+- [ ] First real scoring run: `tag thailand-2026/bangkok --limit 10`, then all of it
+- [ ] First editing session: Job's notes on the Bangkok clips
+- [ ] Post Bangkok
+
+## Asks from the editor
+_The video-editor agent adds lines here when the tool is missing something._
 
 ## Next, Thailand 2026
 1. [ ] **Friends reel** (from 30 Sep; confirm the last day). A song from Instagram, plus real laughter. Nothing from the trip playlist. Needs a way to mix natural sound under music.
@@ -19,8 +25,9 @@
 
 ## Later
 - [ ] A second trip, to prove the process repeats
-- [ ] Look at long videos more closely: more frames for clips over 2 minutes
-- [ ] Gemini scoring to shortlist big legs, if looking by hand gets too slow
+- [ ] Taste notes: what Job likes and drops, remembered across reels. After one or two real sessions
+- [ ] Cut to a song: give its tempo, and shot lengths follow it
+- [ ] Reels across trips ("best of 2026"). Each reel reads one trip today
 - [ ] FilmCraft: test on five real clips, and export a project so Job can nudge cuts himself
 
 ## Voiceover script, full trip reel (draft, not confirmed)

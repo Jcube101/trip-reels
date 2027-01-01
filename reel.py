@@ -1,17 +1,34 @@
 """trip-reels: turn a Wander trip folder into short vertical reels.
 
-    python reel.py sheets thailand-2026/bangkok            numbered frame sheets of every video and photo
-    python reel.py close  thailand-2026/bangkok V18@128    close-up strips: 12 frames from that second on
-    python reel.py cut    thailand-2026/bangkok            cut the chosen shots from the originals
-    python reel.py build  thailand-2026/bangkok            join them: a silent reel and a natural-sound reel
-    python reel.py cover  thailand-2026/bangkok            cover image
-    python reel.py compose thailand-2026/bangkok           make the music with Lyria (paid; asks first)
-    python reel.py music  thailand-2026/bangkok            one finished reel per track in the music folder
-    python reel.py story  thailand-2026/bangkok            STORY.md: how the reel was made, shot by shot
+Every command is  python reel.py <command> <trip>/<reel> [...]
+
+  Look (free)
+    sheets                       numbered frame sheets of every video and photo
+    look V48 [60 120]            one video in detail: up to 84 frames, or just seconds 60 to 120
+    close V18@128 V30@12         12 frames, 0.4 s apart, from each of those moments
+
+  Search with Gemini Decision 2 (paid: cents; asks first)
+    tag [--limit 10]             score every moment on the standard questions
+    ask "Is the sea in view?"    score every moment on a new question, then show the best
+    find smiling street no-night search the scores already paid for (free)
+
+  Edit (free)
+    show                         the shots, numbered
+    drop 12 | move 12 5          remove or reorder
+    swap 12 V41@10.5 --why "..."   replace shot 12 (keeps its length unless you add --d)
+    add 12 V41@10.5 --why "..."    insert as shot 12
+    try V41@10.5 V44@20 [--d 2]  a small video of options, labelled, to watch
+    preview                      fast, small, numbered cut of the whole reel
+    save "calmer start"          keep this version | versions | restore 2
+
+  Finish
+    cut, build                   full quality from the originals: silent and natural sound
+    cover, story                 cover image; STORY.md and storyboard
+    compose, music               Lyria tracks (paid; asks first); one reel per track
 
 The trip folder is only ever read. Everything written goes to trips/<trip>/<reel>/ and work/.
 """
-import argparse, base64, json, os, subprocess, sys, urllib.error, urllib.request
+import argparse, base64, datetime, json, os, re, subprocess, sys, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -21,6 +38,33 @@ W, H = 1080, 1920           # Instagram Reels
 BEAT = 0.5                  # seconds; shot lengths are multiples of this, so 120 BPM music fits every cut
 LYRIA = "lyria-4"
 LYRIA_USD = 0.10            # per track, checked 1 Jan 2027
+DECISION = "gemini-decision-2"
+DECISION_USD = 0.10         # per million input tokens, output is free, checked 2 Jan 2027
+TOKENS_EACH = 1500          # rough guess per moment for the estimate; the real number is printed after a run
+MOMENT = 4.0                # seconds of video scored together, as three frames side by side
+
+# The standard questions. Names are what `find` uses. Changing a question means paying to ask it again.
+QUESTIONS = {
+    "selfie": "Is this a selfie: one person close to the camera and looking towards it?",
+    "smiling": "Is someone clearly smiling or laughing?",
+    "group": "Are three or more people together as a group, aware of the camera?",
+    "crowd": "Is there a crowd of strangers?",
+    "nobody": "Is there nobody in view?",
+    "night": "Was this filmed at night?",
+    "indoors": "Was this filmed indoors?",
+    "street": "Is this a street scene?",
+    "landmark": "Is a temple, monument or other notable building in view?",
+    "food": "Is food or drink a main subject?",
+    "water": "Is the sea, a river, a pool or a beach in view?",
+    "nature": "Are trees, hills, sea or sky the main subject?",
+    "vehicle": "Is a vehicle a main subject, or is this filmed from a moving vehicle?",
+    "animal": "Is an animal in view?",
+    "nightclub": "Is this a nightclub, or a bar with people drinking and dancing?",
+    "action": "Is something clearly happening or moving, apart from the camera?",
+    "calm": "Is the scene calm and quiet?",
+    "sharp": "Is it sharp, steady and well lit?",
+    "opener": "Would this make a striking first shot for a travel video?",
+}
 
 
 # ---------- settings and trip data ----------
@@ -70,7 +114,9 @@ class Reel:
         self.trip = json.loads((ROOT / "trips" / trip / "trip.json").read_text(encoding="utf8"))
         self.spec = json.loads((self.dir / "reel.json").read_text(encoding="utf8"))
         self.shots = self.spec.get("shots", [])
-        self.src = Path(os.environ.get("TRIP_DIR") or self.trip["folder"])
+        self.src = Path(self.trip["folder"])
+        if not self.src.exists() and os.environ.get("TRIP_DIR"):
+            self.src = Path(os.environ["TRIP_DIR"])
         self.bundle = self.src / "_tripmap"
         if not (self.bundle / "trip.js").exists():
             sys.exit(f"Can't find Wander's files in {self.bundle}. Is the drive connected? Has Wander been run on this trip?")
@@ -82,7 +128,9 @@ class Reel:
             archived = {k.replace("\\", "/") for k, v in fixes.items() if v and v.get("archived")}
         self.labels = number_items(self.items, self.spec["from"], self.spec["to"], archived)
         self.by_id = {i["id"]: i for i in self.items}
+        self.names = {i["id"]: k for k, i in self.labels.items()}
         self.work = ROOT / "work" / trip / reel
+        self.scores_file = ROOT / "work" / trip / "scores.json"     # shared by every reel of the trip
         self.out = self.dir / "out"
         self.tracks = self.dir / "music"
         for d in (self.work / "clips", self.work / "sheets", self.out, self.tracks):
@@ -90,6 +138,29 @@ class Reel:
 
     def item(self, shot):
         return self.by_id[shot["id"]]
+
+    def spot(self, text):
+        """V41@10.5 -> (label, item, seconds). P12 -> (label, item, None)."""
+        label, _, at = text.partition("@")
+        label = label.upper()
+        if label not in self.labels:
+            sys.exit(f"No {label} in this reel's dates.")
+        item = self.labels[label]
+        if item["type"] == "photo":
+            return label, item, None
+        at = float(at or 0)
+        if not 0 <= at < item["dur"]:
+            sys.exit(f"{label} is only {item['dur']} seconds long.")
+        return label, item, at
+
+    def number(self, text):
+        n = int(text)
+        if not 1 <= n <= len(self.shots):
+            sys.exit(f"There are {len(self.shots)} shots. No shot {n}.")
+        return n - 1
+
+    def write(self):
+        (self.dir / "reel.json").write_text(json.dumps(self.spec, indent=1, ensure_ascii=False) + "\n", encoding="utf8", newline="\n")
 
     def original(self, item):
         return str(self.src / item["rel"])
@@ -160,14 +231,333 @@ def cmd_sheets(reel, a):
 def cmd_close(reel, a):
     rows = []
     for spot in a.spots:
-        label, _, t = spot.partition("@")
-        rows += [grab(reel, reel.labels[label], [float(t) + .4 * k for k in range(12)], label, 126, 224)]
+        label, item, at = reel.spot(spot)
+        if at is None:
+            sys.exit(f"{label} is a photo. See the photo sheets.")
+        rows += [grab(reel, item, [at + .4 * k for k in range(12)], label, 126, 224)]
     import numpy as np
     for r in rows:
         r.extend(np.zeros((224, 126, 3), np.uint8) for _ in range(12 - len(r)))
     for n in range(0, len(rows), 7):
         write_grid([t for r in rows[n:n + 7] for t in r], 12, reel.work / "sheets" / f"close-{n // 7}.jpg")
     print(f"{len(rows)} close-ups -> {reel.work / 'sheets'}")
+
+
+def cmd_look(reel, a):
+    label, item, _ = reel.spot(a.spots[0])
+    if item["type"] == "photo":
+        sys.exit(f"{label} is a photo: {reel.bundle / item['media']}")
+    start, end = (float(a.spots[1]), float(a.spots[2])) if len(a.spots) > 2 else (0, item["dur"])
+    end = min(end, item["dur"])
+    n = max(1, min(84, int((end - start) * 2)))
+    out = reel.work / "sheets" / f"look-{label}.jpg"
+    write_grid(grab(reel, item, [start + (end - start) * (k + .5) / n for k in range(n)], label, 126, 224), 12, out)
+    print(f"{label} {start:g} to {end:g}s, a frame every {(end - start) / n:.1f}s -> {out}")
+
+
+# ---------- search: Gemini Decision 2 ----------
+
+def post(url, body, key, tries=5):
+    """POST JSON. Waits and retries only when told to slow down; those replies aren't billed."""
+    for n in range(tries):
+        request = urllib.request.Request(url, json.dumps(body).encode(), {"x-goog-api-key": key, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=600) as reply:
+                return json.load(reply)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and n < tries - 1:
+                time.sleep(5 * 2 ** n)
+                continue
+            raise RuntimeError(f"Google said {e.code}: {e.read().decode(errors='replace')[:400]}")
+
+
+def agree(what, usd, a):
+    """Show the cost and get a yes. Returns the API key, or None."""
+    key = os.environ.get("GEMINI_API_KEY") or sys.exit("Add GEMINI_API_KEY to .env first (paid tier).")
+    print(f"{what}: about ${usd:.2f}.", flush=True)
+    if a.yes:
+        return key
+    try:
+        if input("Go ahead? [y/N] ").strip().lower() == "y":
+            return key
+    except EOFError:
+        print("\nCan't ask here. Once Job has agreed to this cost, run it again with --yes.")
+    print("Nothing sent, nothing spent.")
+
+
+def load_scores(reel):
+    return json.loads(reel.scores_file.read_text(encoding="utf8")) if reel.scores_file.exists() else {}
+
+
+def moments(item):
+    """Start of each moment in a video. A photo is a single moment at 0."""
+    return [0.0] if item["type"] == "photo" else [k * MOMENT for k in range(max(1, round(item["dur"] / MOMENT)))]
+
+
+def pictures(reel, item):
+    """{moment start: JPEG}. For video, three frames side by side."""
+    import cv2, numpy as np
+    w, h = 360, 640
+    box = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+    if item["type"] == "photo":
+        im = cv2.imdecode(np.fromfile(str(reel.bundle / item["card"]), np.uint8), 1)
+        return {0.0: cv2.imencode(".jpg", im)[1].tobytes()}
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(reel.bundle / item["media"]), "-an", "-vf", f"fps=3/{MOMENT:g},{box}",
+                        "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True)
+    frames = np.frombuffer(r.stdout[:len(r.stdout) // (w * h * 3) * (w * h * 3)], np.uint8).reshape(-1, h, w, 3)
+    out = {}
+    for k, start in enumerate(moments(item)):
+        group = list(frames[k * 3:k * 3 + 3])
+        if group:
+            out[start] = cv2.imencode(".jpg", np.hstack(group), [1, 80])[1].tobytes()
+    return out
+
+
+def score(reel, questions, a):
+    """Ask only what hasn't been asked before. Saves as it goes, so a stopped run loses nothing."""
+    scores = load_scores(reel)
+    todo = []
+    for item in reel.labels.values():
+        for start in moments(item):
+            missing = [q for q in questions if q not in scores.get(item["id"], {}).get(f"{start:g}", {})]
+            if missing:
+                todo.append((item, start, missing))
+    todo = todo[:a.limit] if a.limit else todo
+    if not todo:
+        return True
+    key = agree(f"{len(todo)} moments, {len(questions)} question{'s' if len(questions) > 1 else ''}", len(todo) * TOKENS_EACH * DECISION_USD / 1e6, a)
+    if not key:
+        return False
+    lock, used, done, failed = threading.Lock(), [0], [0], []
+    wanted = {}
+    for item, start, missing in todo:
+        wanted.setdefault(item["id"], (item, {}))[1][start] = missing
+
+    def save():
+        part = reel.scores_file.with_suffix(".part")
+        part.write_text(json.dumps(scores), encoding="utf8")
+        os.replace(part, reel.scores_file)
+
+    def one(job):
+        item, starts = job
+        images = pictures(reel, item)
+        for start, missing in starts.items():
+            if failed or start not in images:
+                continue
+            what = "A travel photo." if item["type"] == "photo" else "Three frames in order, left to right, from a few seconds of travel video."
+            body = {"model": DECISION,
+                    "input": [{"type": "text", "text": what},
+                              {"type": "image", "mime_type": "image/jpeg", "data": base64.b64encode(images[start]).decode()}],
+                    "questions": {q: {"type": "noul", "instructions": questions[q]} for q in missing}}
+            try:
+                reply = post("https://generativelanguage.googleapis.com/v1beta/decisions", body, key)
+            except Exception as e:
+                failed.append(str(e))
+                return
+            got = {q: round(v["noul"], 3) for q, v in (reply.get("answers") or {}).items()}
+            with lock:
+                scores.setdefault(item["id"], {}).setdefault(f"{start:g}", {}).update(got)
+                used[0] += reply.get("usage", {}).get("total_input_tokens", 0)
+                done[0] += 1
+                if done[0] % 50 == 0:
+                    save()
+                    print(f"{done[0]} of {len(todo)}", flush=True)
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(one, wanted.values()))
+    save()
+    print(f"Scored {done[0]} moments. Used {used[0]:,} tokens, ${used[0] * DECISION_USD / 1e6:.3f}.")
+    if failed:
+        sys.exit(f"Stopped early: {failed[0]}\nWhat was scored is saved. Running it again carries on from here.")
+    return True
+
+
+def rank(scores, labels, terms):
+    """Best moments first. `no-night` wants a low score. A moment is only as good as its worst term."""
+    out = []
+    for label, item in labels.items():
+        for start, got in scores.get(item["id"], {}).items():
+            values = [1 - got.get(t[3:], 1) if t.startswith("no-") else got.get(t, 0) for t in terms]
+            out.append((min(values), sum(values), label, float(start)))
+    return sorted(out, key=lambda r: (-r[0], -r[1], r[2], r[3]))
+
+
+def show_best(reel, terms, count=24):
+    scores = load_scores(reel)
+    known = {q for item in scores.values() for got in item.values() for q in got}
+    unknown = [t for t in terms if t.removeprefix("no-") not in known]
+    if unknown or not terms:
+        sys.exit(f"Not scored yet: {', '.join(unknown) or 'nothing asked for'}. Scored: {', '.join(sorted(known)) or 'nothing, run tag first'}")
+    best, per_clip = [], {}
+    for r in rank(scores, reel.labels, terms):
+        if r[0] >= .5 and per_clip.get(r[2], 0) < 2:        # at most two moments a clip, so one long video can't fill the list
+            per_clip[r[2]] = per_clip.get(r[2], 0) + 1
+            best.append(r)
+    best = best[:count]
+    if not best:
+        return print("Nothing scored above 50%.")
+    used = {s["id"] for s in reel.shots}
+    tiles = []
+    for worst, _, label, start in best:
+        item = reel.labels[label]
+        print(f"{label}@{start:g}  {worst:.0%}{'  (clip already in the reel)' if item['id'] in used else ''}")
+        if item["type"] == "photo":
+            import cv2, numpy as np
+            tiles.append(tile(cv2.imdecode(np.fromfile(str(reel.bundle / item["card"]), np.uint8), 1), label, 168, 298))
+        else:
+            tiles += grab(reel, item, [min(start + MOMENT / 2, item["dur"] - .1)], label, 168, 298)
+    out = reel.work / "sheets" / "find.jpg"
+    write_grid(tiles, 8, out)
+    print(f"-> {out}")
+
+
+def cmd_tag(reel, a):
+    if score(reel, QUESTIONS, a):
+        print("Search with `find`. Names:", ", ".join(QUESTIONS))
+
+
+def cmd_ask(reel, a):
+    question = " ".join(a.spots).strip()
+    if not question:
+        sys.exit('Give a yes/no question, e.g. ask "Is the sea in view?"')
+    name = "q-" + re.sub(r"[^a-z0-9]+", "-", question.lower()).strip("-")[:58]
+    if score(reel, {name: question}, a):
+        show_best(reel, [name])
+
+
+def cmd_find(reel, a):
+    show_best(reel, [t.lower() for t in a.spots])
+
+
+# ---------- edit ----------
+
+def cmd_show(reel, a):
+    marks, length = timeline(reel.shots)
+    for n, (t, s) in enumerate(marks, 1):
+        at = f"@{s['in']:g}" if "in" in s else ""
+        print(f"{n:>2}  {t:>5g}s  {s['d']:g}s  {reel.names.get(s['id'], s['shot'])}{at}  {s['why']}")
+    print(f"{len(reel.shots)} shots, {length:g} seconds")
+
+
+def make_shot(reel, text, d, why):
+    label, item, at = reel.spot(text)
+    s = {"shot": label, "id": item["id"]}
+    if at is not None:
+        if at + d > item["dur"]:
+            sys.exit(f"{label} ends at {item['dur']}s, so {d:g}s from {at:g} doesn't fit.")
+        s["in"] = at
+    return {**s, "d": d, "why": why}
+
+
+def cmd_drop(reel, a):
+    gone = reel.shots.pop(reel.number(a.spots[0]))
+    reel.write()
+    print("Dropped", gone["shot"])
+    cmd_show(reel, a)
+
+
+def cmd_move(reel, a):
+    here, there = reel.number(a.spots[0]), reel.number(a.spots[1])
+    reel.shots.insert(there, reel.shots.pop(here))
+    reel.write()
+    cmd_show(reel, a)
+
+
+def cmd_swap(reel, a):
+    if not a.why:
+        sys.exit("Say why, with --why. STORY.md needs it.")
+    n = reel.number(a.spots[0])
+    reel.shots[n] = make_shot(reel, a.spots[1], a.d or reel.shots[n]["d"], a.why)
+    reel.write()
+    cmd_show(reel, a)
+
+
+def cmd_add(reel, a):
+    if not a.why:
+        sys.exit("Say why, with --why. STORY.md needs it.")
+    n = int(a.spots[0])
+    if not 1 <= n <= len(reel.shots) + 1:
+        sys.exit(f"Shot number must be 1 to {len(reel.shots) + 1}.")
+    reel.shots.insert(n - 1, make_shot(reel, a.spots[1], a.d or 1.5, a.why))
+    reel.spec["shots"] = reel.shots
+    reel.write()
+    cmd_show(reel, a)
+
+
+def quick(reel, shots, names, out):
+    """A small, silent, labelled video from Wander's copies. For judging, not posting."""
+    import cv2, numpy as np
+    w, h = 540, 960
+    inputs, graph = [], ""
+    for n, s in enumerate(shots):
+        item = reel.by_id[s["id"]]
+        if item["type"] == "photo":
+            inputs += ["-loop", 1, "-framerate", 24, "-t", s["d"], "-i", reel.bundle / item["media"]]
+            fit = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+        else:
+            inputs += ["-ss", s["in"], "-t", s["d"], "-i", reel.bundle / item["media"]]
+            fit = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+        graph += f"[{n}:v]{fit},fps=24,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=duration={s['d']},setpts=PTS-STARTPTS[c{n}];"
+    for n, name in enumerate(names):
+        badge = np.zeros((64, 24 + 22 * len(name), 4), np.uint8)
+        badge[:] = (0, 0, 0, 190)
+        cv2.putText(badge, name, (12, 44), 0, 1.1, (255, 255, 255, 255), 2, cv2.LINE_AA)
+        png = reel.work / f"badge-{n}.png"
+        cv2.imencode(".png", badge)[1].tofile(str(png))
+        inputs += ["-i", png]
+        graph += f"[c{n}][{len(shots) + n}:v]overlay=16:16[v{n}];"
+    graph += "".join(f"[v{n}]" for n in range(len(shots))) + f"concat=n={len(shots)}:v=1[v]"
+    ffmpeg(*inputs, "-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", 26,
+           "-pix_fmt", "yuv420p", "-movflags", "+faststart", out)
+    print(f"{sum(s['d'] for s in shots):g} seconds -> {out}")
+
+
+def cmd_preview(reel, a):
+    if off_beat(reel.shots):
+        print("Note: not a multiple of half a second:", ", ".join(off_beat(reel.shots)))
+    quick(reel, reel.shots, [str(n) for n in range(1, len(reel.shots) + 1)], reel.out / f"{reel.slug}-preview.mp4")
+
+
+def cmd_try(reel, a):
+    shots = [make_shot(reel, t, a.d or 2.0, "") for t in a.spots]
+    quick(reel, shots, [chr(65 + n) + " " + s["shot"] for n, s in enumerate(shots)], reel.out / f"{reel.slug}-options.mp4")
+
+
+def version_files(reel):
+    return sorted((reel.dir / "versions").glob("v*.json"), key=lambda p: int(p.stem[1:]))
+
+
+def save_version(reel, note):
+    files = version_files(reel)
+    if files and json.loads(files[-1].read_text(encoding="utf8"))["shots"] == reel.shots:
+        return files[-1].stem
+    path = reel.dir / "versions" / f"v{int(files[-1].stem[1:]) + 1 if files else 1}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"note": note, "saved": datetime.date.today().isoformat(), "shots": reel.shots}, indent=1, ensure_ascii=False) + "\n",
+                    encoding="utf8", newline="\n")
+    return path.stem
+
+
+def cmd_save(reel, a):
+    print("Saved as", save_version(reel, " ".join(a.spots) or "no note"))
+
+
+def cmd_versions(reel, a):
+    for f in version_files(reel):
+        v = json.loads(f.read_text(encoding="utf8"))
+        here = "  <- current" if v["shots"] == reel.shots else ""
+        print(f"{f.stem}  {v['saved']}  {len(v['shots'])} shots, {timeline(v['shots'])[1]:g}s  {v['note']}{here}")
+
+
+def cmd_restore(reel, a):
+    path = reel.dir / "versions" / f"v{a.spots[0].lstrip('v')}.json"
+    if not path.exists():
+        sys.exit(f"No {path.stem}.")
+    wanted = json.loads(path.read_text(encoding="utf8"))["shots"]
+    print("Kept what you had as", save_version(reel, f"before going back to {path.stem}"))
+    reel.spec["shots"] = reel.shots = wanted
+    reel.write()
+    cmd_show(reel, a)
 
 
 # ---------- 2. cut and build ----------
@@ -262,19 +652,11 @@ def cmd_compose(reel, a):
     todo = {k: p for k, p in reel.spec.get("music", {}).items() if not list(reel.tracks.glob(k + ".*"))}
     if not todo:
         return print("Every track already exists.")
-    key = os.environ.get("GEMINI_API_KEY") or sys.exit("Add GEMINI_API_KEY to .env first (paid tier).")
-    print(f"{len(todo)} tracks ({', '.join(todo)}), about ${len(todo) * LYRIA_USD:.2f}.")
-    if not a.yes and input("Make them? [y/N] ").strip().lower() != "y":
-        return print("Nothing made, nothing spent.")
+    key = agree(f"{len(todo)} Lyria tracks ({', '.join(todo)})", len(todo) * LYRIA_USD, a)
+    if not key:
+        return
     for name, prompt in todo.items():
-        request = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/interactions",
-                                         json.dumps({"model": LYRIA, "input": prompt}).encode(),
-                                         {"x-goog-api-key": key, "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=600) as reply:
-                data = find_audio(json.load(reply))
-        except urllib.error.HTTPError as e:
-            sys.exit(f"Lyria said {e.code} for {name}: {e.read().decode(errors='replace')[:500]}")
+        data = find_audio(post("https://generativelanguage.googleapis.com/v1beta/interactions", {"model": LYRIA, "input": prompt}, key))
         if not data:
             sys.exit(f"Lyria replied without audio for {name}. Stopping before spending more.")
         audio = base64.b64decode(data)
@@ -337,11 +719,17 @@ def cmd_story(reel, a):
 def main():
     load_env()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["sheets", "close", "cut", "build", "cover", "compose", "music", "story"])
+    p.add_argument("command", choices=[k[4:] for k in globals() if k.startswith("cmd_")], metavar="command")
     p.add_argument("reel", help="<trip>/<reel>, as in the trips folder")
-    p.add_argument("spots", nargs="*", help="close only: V18@128 means video V18 from second 128")
-    p.add_argument("--yes", action="store_true", help="compose only: skip the cost question")
+    p.add_argument("spots", nargs="*", help="see above")
+    p.add_argument("--d", type=float, help="shot length in seconds")
+    p.add_argument("--why", help="the reason for a shot")
+    p.add_argument("--limit", type=int, help="tag, ask: only the first N moments")
+    p.add_argument("--yes", action="store_true", help="paid commands: Job has already agreed to this cost")
     a = p.parse_args()
+    need = {"look": 1, "close": 1, "ask": 1, "find": 1, "drop": 1, "move": 2, "swap": 2, "add": 2, "try": 1, "restore": 1}.get(a.command, 0)
+    if len(a.spots) < need:
+        p.error(f"{a.command} needs more. See python reel.py --help")
     globals()["cmd_" + a.command](Reel(a.reel), a)
 
 
