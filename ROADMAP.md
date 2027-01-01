@@ -9,6 +9,7 @@
 - [x] Search by Gemini Decision 2: `tag`, `ask`, `find`. First real run: 905 moments, about $0.18 (about 1,980 tokens a moment)
 - [x] `status`, and one way in for new and existing reels
 - [x] Public: the editor is a skill in a normal Claude Code session, personal data lives in gitignored `trips/`, `ask --where`, build records, CI (2 Jan 2027)
+- [x] `TRIPS_ROOT` and `trips`: name a trip and the skill finds its folder (2 Jan 2027)
 
 ## Next
 - [ ] Mix natural sound under music (laughter, a wave) instead of choosing one or the other

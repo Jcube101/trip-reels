@@ -42,19 +42,17 @@ Tested on **Windows only** (PowerShell). It's plain Python and FFmpeg, so macOS 
    python -m pip install -r requirements.txt
    copy .env.example .env
    ```
-5. For scoring and music only: put a Google AI Studio key in `.env` as `GEMINI_API_KEY`. Use the paid tier: on the free tier, Google can use what you send to improve its products.
+5. In `.env`, set `TRIPS_ROOT` to the folder that holds all your trip folders, such as `D:/`.
+6. For scoring and music only: put a Google AI Studio key in `.env` as `GEMINI_API_KEY`. Use the paid tier: on the free tier, Google can use what you send to improve its products.
 
 ## Quick start
 
-1. Tell trip-reels where the trip is. Create `trips/lisbon-2025/trip.json` (see [examples/](examples/)):
-   ```json
-   {"title": "Lisbon 2025", "folder": "D:/Lisbon 2025"}
-   ```
-2. Open Claude Code in this folder and say **"new reel for Lisbon, the Alfama days"**. The `edit-reel` skill takes over. It checks the footage, tells you what scoring would cost and waits for your yes, pitches up to three ideas, and builds a first cut.
+1. Run `python reel.py trips`. It lists the trips Wander has built under `TRIPS_ROOT`, so you can check yours is there.
+2. Open Claude Code in this folder and say **"new reel for Lisbon, the Alfama days"**. The `edit-reel` skill takes over. It finds the trip folder, checks the footage, tells you what scoring would cost and waits for your yes, pitches up to three ideas, and builds a first cut.
 3. Watch `trips/lisbon-2025/<reel>/out/<reel>-preview.mp4`. The numbers burned into it are how you talk about shots: "12 is boring", "something calmer before the market".
 4. When you're happy, it cuts the final reel from your originals: a silent version, a version with the real sound, and a cover image.
 
-By hand, the same thing:
+By hand, the same thing, once `trips/lisbon-2025/trip.json` and a `reel.json` exist (see [examples/](examples/)):
 ```powershell
 python reel.py status lisbon-2025/alfama     # where it stands, and what scoring would cost
 python reel.py tag lisbon-2025/alfama        # score every moment (asks before spending)
@@ -85,10 +83,11 @@ Each shows the cost and asks first, and nothing is ever scored twice. Everything
 
 ## Commands
 
-`python reel.py --help` lists everything. All take `<trip>/<reel>`, such as `lisbon-2025/alfama`.
+`python reel.py --help` lists everything. All take `<trip>/<reel>`, such as `lisbon-2025/alfama`, except `trips` and `backup`.
 
 | To | Commands | Cost |
 |---|---|---|
+| See which trips are ready | `trips` | Free |
 | See where a reel stands | `status` | Free |
 | Look at footage | `sheets`, `look`, `close` | Free |
 | Score it, then ask it anything | `tag`, `ask` | Cents, asks first |

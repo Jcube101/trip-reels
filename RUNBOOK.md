@@ -10,6 +10,7 @@ Open Claude Code in this folder and say what you want: "edit the Alfama reel", "
 python -m pip install -r requirements.txt
 copy .env.example .env
 ```
+- Put `TRIPS_ROOT` in `.env`: the folder that holds all your trip folders, such as `D:/`. Check it with `python reel.py trips`.
 - Put `GEMINI_API_KEY` in `.env` (paid tier). Only scoring and music need it.
 - FFmpeg has to be on the PATH. `ffmpeg -version` should answer.
 - Optional: put lasting preferences in `trips/preferences.md` (see README).
@@ -49,11 +50,15 @@ python tripmap/launcher.py "<trip folder>"
 - Then **Scan for new files**. **This step is required:** it makes the 720p copies this tool reads. `--quick` makes thumbnails only. It can take hours, and it picks up where it left off if stopped.
 - You don't need Wander's access or publish steps for reels.
 
-Then, back in trip-reels, create `trips/<trip>/trip.json`:
-```json
-{"title": "Lisbon 2025", "folder": "D:/Lisbon 2025"}
+Then, back in trip-reels, check it's there (free):
+```powershell
+python reel.py trips
 ```
-Then start a reel.
+It lists the folders directly under `TRIPS_ROOT` that Wander has built, and says which are already set up here. Say "new reel for Lisbon" and the skill sets it up. By hand, create `trips/<trip>/trip.json` with the folder's name from that list:
+```json
+{"title": "Lisbon 2025", "folder": "Lisbon 2025"}
+```
+A trip kept somewhere else works too: put its full path in `folder`. Then start a reel.
 
 ## Post a reel
 ```powershell
@@ -101,8 +106,14 @@ Run `python -m pip install -r requirements.txt`.
 **`FFmpeg isn't on the PATH`**
 Install FFmpeg, then open a new terminal.
 
+**`Can't find the trip folder. Tried: ...`** or **`Can't find TRIPS_ROOT. Tried: ...`**
+Plug in the drive, and check it still has the same letter. If the letter changed, update `TRIPS_ROOT` in `.env`. If the folder was renamed or moved, update `folder` in that trip's `trip.json`. It never uses another trip's folder instead.
+
+**`Add TRIPS_ROOT to .env first`**
+Set it to the folder that holds your trips. It replaces `TRIP_DIR`, which is no longer read.
+
 **`Can't find Wander's files in ...`**
-Plug in the drive. If the drive is in, run Wander on the trip first.
+The folder is there, but Wander hasn't built it. Run Wander on the trip first.
 
 **`No trips/.../reel.json yet`**
 Start the reel first: see "Start a reel" above.
@@ -140,6 +151,6 @@ Only these three. Each shows the cost and asks first.
 | `ask "..."` | About the same per moment, for one question. `ask "..." --where group night` asks only moments that pass that search, and shows the lower cost |
 | `compose` | $0.10 a music track |
 
-Everything else is free: `backup`, `status`, `find`, `show`, edits, `preview`, `try`, `cut`, `build`, `cover`, `story`, `music`.
+Everything else is free: `trips`, `backup`, `status`, `find`, `show`, edits, `preview`, `try`, `cut`, `build`, `cover`, `story`, `music`.
 
 `look`, `close` and `sheets` cost nothing in money, but Claude viewing their pictures uses your Claude allowance, and sends those pictures to Anthropic. So it searches scores first and looks only at a shortlist.

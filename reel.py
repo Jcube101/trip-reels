@@ -1,6 +1,9 @@
 """trip-reels: turn a Wander trip folder into short vertical reels.
 
-Every command is  python reel.py <command> <trip>/<reel> [...]   (backup takes no reel)
+Every command is  python reel.py <command> <trip>/<reel> [...]   (trips and backup take no reel)
+
+  Find a trip (free)
+    trips                        folders under TRIPS_ROOT that Wander has built, and which are set up here
 
   Where it stands (free)
     status                       dates, footage, how much is scored and what the rest costs, shots, versions, build
@@ -113,6 +116,23 @@ def off_beat(shots):
     return [s["shot"] for s in shots if abs(s["d"] / BEAT - round(s["d"] / BEAT)) > 1e-6]
 
 
+def trips_root():
+    """TRIPS_ROOT from .env: the folder that holds every trip."""
+    text = os.environ.get("TRIPS_ROOT") or sys.exit("Add TRIPS_ROOT to .env first: the folder that holds all your trips.")
+    root = Path(text)
+    if root.drive and not root.root:
+        root = Path(text + "/")                 # "D:" alone means the current folder on D:, not the drive itself
+    if not root.is_absolute():
+        sys.exit(f"TRIPS_ROOT in .env is {text}. It has to be a full path.")
+    return root
+
+
+def trip_folder(folder):
+    """Where a trip is: a full path, or a name under TRIPS_ROOT. Never looks anywhere else, and doesn't check it's there."""
+    path = Path(folder)
+    return path if path.is_absolute() else trips_root() / path
+
+
 class Reel:
     def __init__(self, name):
         trip, _, reel = name.replace("\\", "/").strip("/").partition("/")
@@ -124,12 +144,15 @@ class Reel:
         self.trip = json.loads((ROOT / "trips" / trip / "trip.json").read_text(encoding="utf8"))
         self.spec = json.loads((self.dir / "reel.json").read_text(encoding="utf8"))
         self.shots = self.spec.get("shots", [])
-        self.src = Path(self.trip["folder"])
-        if not self.src.exists() and os.environ.get("TRIP_DIR"):
-            self.src = Path(os.environ["TRIP_DIR"])
+        if not self.trip.get("folder"):
+            sys.exit(f"trips/{trip}/trip.json has no `folder`: the trip folder's name under TRIPS_ROOT, or its full path.")
+        self.src = trip_folder(self.trip["folder"])
+        if not self.src.is_dir():
+            sys.exit(f"Can't find the trip folder. Tried: {self.src}\nIs the drive connected, and is its letter still the same? "
+                     f"If it moved, change TRIPS_ROOT in .env, or `folder` in trips/{trip}/trip.json.")
         self.bundle = self.src / "_tripmap"
         if not (self.bundle / "trip.js").exists():
-            sys.exit(f"Can't find Wander's files in {self.bundle}. Is the drive connected? Has Wander been run on this trip?")
+            sys.exit(f"Can't find Wander's files in {self.bundle}. Run Wander on this trip first.")
         self.items = parse_trip_js((self.bundle / "trip.js").read_text(encoding="utf8"))["items"]
         fixes = self.src / "overrides.json"
         archived = set()
@@ -485,6 +508,31 @@ def cmd_find(reel, a):
 
 # ---------- where it stands ----------
 
+def set_up_here():
+    """{trip folder: its name in trips/} for every trip.json that names a folder."""
+    found = {}
+    for f in sorted((ROOT / "trips").glob("*/trip.json")):
+        folder = json.loads(f.read_text(encoding="utf8")).get("folder")
+        if folder:
+            found[trip_folder(folder).resolve()] = f.parent.name
+    return found
+
+
+def cmd_trips(a):
+    """Folders directly under TRIPS_ROOT that Wander has built. Looks one level down and no further."""
+    root = trips_root()
+    if not root.is_dir():
+        sys.exit(f"Can't find TRIPS_ROOT. Tried: {root}\nIs the drive connected, and is its letter still the same?")
+    here = set_up_here()
+    # os.path.isfile is False, not an error, for folders Windows won't let us read
+    built = [name for name in sorted(os.listdir(root), key=str.lower) if os.path.isfile(root / name / "_tripmap" / "trip.js")]
+    for name in built:
+        trip = here.get((root / name).resolve())
+        small = "" if os.path.isdir(root / name / "_tripmap" / "media") else "  (no 720p copies yet: needs Wander's full build)"
+        print(f"{name}  ->  {f'set up as trips/{trip}' if trip else 'not set up here yet'}{small}")
+    print(f"{len(built)} built by Wander in {root}" if built else f"Nothing in {root} has been built by Wander yet.")
+
+
 def cmd_status(reel, a):
     """Everything free to know about a reel, including one with no shots yet. Sends nothing anywhere."""
     videos = [i for k, i in reel.labels.items() if k[0] == "V"]
@@ -826,7 +874,7 @@ def cmd_story(reel, a):
 
 
 # Commands that only read and write JSON, so they need neither FFmpeg nor the image libraries.
-NO_SETUP = {"status", "show", "versions", "save", "restore", "drop", "move", "swap", "add", "backup"}
+NO_SETUP = {"status", "show", "versions", "save", "restore", "drop", "move", "swap", "add", "trips", "backup"}
 
 
 # ---------- 5. keep ----------
@@ -886,8 +934,7 @@ def cmd_backup(a):
                                                     "ideally on another drive.")
     if not Path(dest).anchor or not Path(Path(dest).anchor).exists():
         sys.exit(f"Can't reach {dest}. Is the drive connected?")
-    folders = [json.loads(t.read_text(encoding="utf8")).get("folder", "") for t in (ROOT / "trips").glob("*/trip.json")]
-    copied, unchanged = backup(ROOT, dest, [f for f in folders if f])
+    copied, unchanged = backup(ROOT, dest, set_up_here())
     print(f"Backed up to {dest}: {copied} copied, {unchanged} already there. Every copy checked byte for byte. "
           "Nothing is ever deleted from the backup.")
 
@@ -914,8 +961,8 @@ def main():
     p.add_argument("--where", nargs="+", metavar="TERM", help="ask: only moments that pass this search, as in find")
     p.add_argument("--yes", action="store_true", help="paid commands: the user has already agreed to this cost")
     a = p.parse_args()
-    if a.command == "backup":
-        return cmd_backup(a)
+    if a.command in ("trips", "backup"):
+        return globals()["cmd_" + a.command](a)
     if not a.reel:
         p.error(f"{a.command} needs a <trip>/<reel>, such as lisbon-2025/alfama")
     need = {"look": 1, "close": 1, "ask": 1, "find": 1, "drop": 1, "move": 2, "swap": 2, "add": 2, "try": 1, "restore": 1}.get(a.command, 0)
