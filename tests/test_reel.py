@@ -545,6 +545,13 @@ class Polish(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_the_app_never_sees_api_keys(self):
+        os.environ["GEMINI_API_KEY"] = "made-up"
+        self.app_that("    import os\n    print(json.dumps({'id': m['id'], 'error': {'message': 'keys: ' + str('GEMINI_API_KEY' in os.environ)}}), flush=True)\n")
+        with self.assertRaises(RuntimeError) as e, reel.PolishApp(self.tmp):
+            pass
+        self.assertIn("keys: False", str(e.exception))
+
     def test_an_app_that_hangs_refuses_or_quits(self):
         answer = "    print(json.dumps({'id': m['id'], 'result': {'isError': m['method'] == 'tools/call', 'content': [{'text': 'no such command'}]}}), flush=True)\n"
         for does, limit, words in (("    time.sleep(60)\n", .5, "was stuck"), (answer, 60, "no such command"), ("    sys.exit()\n", 60, "stopped unexpectedly")):

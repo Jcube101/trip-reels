@@ -994,6 +994,11 @@ def check_polish(reel, s):
                            f"and {s['shot']} ends at {item['dur']:g}s.")
 
 
+def without_secrets(env):
+    """.env is loaded into the environment, and the app has no business with the API keys in it."""
+    return {k: v for k, v in env.items() if not re.search("KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", k.upper())}
+
+
 class PolishApp:
     """One session of the editing app, with no window, driven by its own commands over MCP. Only ever given files inside `home`, never an original.
 
@@ -1014,7 +1019,7 @@ class PolishApp:
         try:
             # its own settings and logs go in `home` too, so the user's own are left alone
             self.app = subprocess.Popen([self.exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                        cwd=self.home, env={**os.environ, "LOCALAPPDATA": str(self.home), "APPDATA": str(self.home)})
+                                        cwd=self.home, env={**without_secrets(os.environ), "LOCALAPPDATA": str(self.home), "APPDATA": str(self.home)})
         except BaseException:
             self.one_at_a_time.release()
             raise
