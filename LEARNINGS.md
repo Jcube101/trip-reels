@@ -9,15 +9,20 @@
 | Cutting 20 shots took several minutes | Originals are 10-bit HEVC at about 70 Mbps | Look at Wander's 720p copies; touch originals only for the final cut. `cut` skips what's done |
 | The reel looked horizontal in the Claude app | The player adds side bars | Check the file's real size, or watch it on a phone |
 | FFmpeg refused `afade` lengths like `.06` | It wants a leading zero there | Write `0.06` |
-| Lyria ignores exact timings (from Craft Studio) | Length and structure are only hints in the prompt | Ask for 45 s, trim to the reel, and use `music_start` to line up the beat |
+| Lyria ignores exact timings | Length and structure are only hints in the prompt | Ask for 45 s, trim to the reel, and use `music_start` to line up the beat |
 | Looking at footage with Claude gets expensive | Every frame sheet is an image in the conversation | Gemini scores everything once; Claude views a shortlist |
 | A "catalogue" describing every clip wasn't possible with Decision 2 | It returns scores, not words | Ask questions instead. `ask` covers what a description would have missed |
 | `tag` won't run on a fresh setup | It needs OpenCV, NumPy and Pillow, from `requirements.txt`, to make the pictures it sends | Run `python -m pip install -r requirements.txt` before `tag`. `reel.py` now checks first and says so |
 | The cost estimate for `tag` was low | It guessed 1,500 tokens a moment; the real run used about 1,980 | `TOKENS_EACH` is 2,000. Check it again against the printed total after big runs |
-| `TRIP_DIR` would have pointed every trip at Thailand | It overrode `trip.json` | The trip's own folder comes first |
+| `TRIP_DIR` would have pointed every trip at the first one | It overrode `trip.json` | The trip's own folder comes first |
+| `status` said a build was out of date after editing only a `why` | It compared file times | `build` records its shots; `status` compares the ones that change the picture |
+| `status` refused to run without OpenCV | Every command checked for the image libraries | Commands that only read JSON skip the check |
+| Asking a new question cost as much as a full `tag` | It asked every moment | `ask --where` asks only moments that pass a search |
+| Untracking `trips/` and then switching branches can delete it from disk | Git removes files a checkout says are gone, even if they're ignored now | Back up `trips/` and `work/` before such a merge, and check them after |
 
 ## Decisions
-- **The editor is a main session, not a subagent.** A subagent can't hold a back-and-forth; it does one job and reports.
-- **Separate from Wander.** Wander keeps everything, for friends, in a public repo. This throws most of it away, for everyone, in a private one.
-- **FFmpeg, not FilmCraft, for now.** FilmCraft is alpha and not yet tested on this footage.
-- **No autonomous agent.** The editor talks and proposes; Job decides.
+- **The editor is a skill in the main conversation, not a subagent or a separate agent.** A subagent can't hold a back-and-forth; it does one job and reports. A skill works in any normal Claude Code session.
+- **Separate from Wander.** Wander keeps everything and maps it. This throws most of it away and cuts reels.
+- **The tool is public; the trips are not.** Everything personal lives in gitignored `trips/`: reels, preferences, plans.
+- **FFmpeg, not a video editor app, for now.** It's scriptable and predictable.
+- **No autonomous agent.** The editor talks and proposes; the user decides.

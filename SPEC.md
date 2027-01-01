@@ -10,6 +10,17 @@
 
 All read-only.
 
+## Private files, in `trips/`
+All of `trips/` is gitignored and stays on your computer. [examples/lisbon-2025/](examples/lisbon-2025/) shows the two files edited by hand.
+
+| File | What |
+|---|---|
+| `trips/<trip>/trip.json` | The trip. See below |
+| `trips/<trip>/<reel>/reel.json` | The reel. See below |
+| `trips/preferences.md` | Optional. Lasting preferences, one line each, read by the `edit-reel` skill |
+| `trips/ROADMAP.md` | Optional. Your own plans, and "Asks from the editor" |
+| `trips/private-words.txt` | Optional. Words that must never appear in a tracked file; `tests/test_private.py` checks |
+
 ## `trips/<trip>/trip.json`
 | Field | Meaning |
 |---|---|
@@ -36,10 +47,11 @@ Labels such as V18 depend on the reel's dates and on what is archived in Wander.
 - A **moment** is 4 seconds of video, sent as three frames side by side from Wander's copy. A photo is one moment.
 - `tag` asks the standard questions (`QUESTIONS` in `reel.py`). `ask` adds one of your own, stored as `q-...`.
 - `find a b no-c` ranks moments by their worst term, shows at most two per clip, and hides anything under 50%.
+- `ask "..." --where a b no-c` asks only about moments that `find a b no-c` would accept (every term at 50% or more, no per-clip limit), and shows the best of those.
 - Model: `gemini-decision-2`, `POST /v1beta/decisions`. Input tokens only.
 
 ## Versions, in `trips/<trip>/<reel>/versions/`
-`v1.json`, `v2.json`...: `note`, `saved`, `shots`. Committed. `restore` saves the current cut before going back.
+`v1.json`, `v2.json`...: `note`, `saved`, `shots`. Local, like the rest of `trips/`. `restore` saves the current cut before going back.
 
 ## Outputs, in `out/`
 | File | What |
@@ -51,6 +63,7 @@ Labels such as V18 depend on the reel's dates and on what is archived in Wander.
 | `<reel>-<track>.mp4` | Same picture, one per track in `music/` |
 | `<reel>-cover.jpg` | Cover |
 | `<reel>-storyboard.jpg` | Every shot, numbered |
+| `<reel>-built.json` | `built` (time) and `shots`: what the last `build` used. `status` compares its `id`, `in`, `d`, `brighten` and `sound` with `reel.json`, so editing a `why` doesn't make a build out of date |
 
 Video: 1080 x 1920, H.264, 23.976 fps (the camera's own rate), AAC 192 kbps. Music at -14 LUFS with a 1.5 s fade out.
 

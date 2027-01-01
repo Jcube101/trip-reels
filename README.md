@@ -1,10 +1,14 @@
 # trip-reels
 
-Turns a trip's worth of photos and videos into short vertical reels, without anyone having to scroll through all of it.
+Turn a trip's worth of photos and videos into short vertical reels for Instagram, TikTok or Shorts, without scrolling through all of it yourself.
 
-I came back from Thailand with about 1,000 photos and videos (140 GB) and froze. So the work is split: Claude looks through everything and proposes, scripts do the cutting, and I only react to drafts.
+You talk to Claude Code ("new reel for Lisbon", "12 is boring", "find a better clip"). It searches the footage, shows you short options to watch, and cuts the reel from your originals. You only react to drafts.
 
-Every reel explains itself. See [how the Bangkok reel was made](trips/thailand-2026/bangkok/STORY.md).
+## Why I built it
+
+I came back from a long trip with about 1,000 photos and videos (140 GB) and froze. Picking 20 good seconds out of hours of footage was the part I kept putting off. So the work is split: Gemini scores every moment for cents, Claude looks closely at only the best few and proposes a cut, a script does the editing, and I just say what I think.
+
+Every reel explains itself. Each shot carries a reason, and `story` writes a `STORY.md` that says what was used, what was left out and what could have been missed. No black boxes.
 
 ## How it works
 
@@ -16,41 +20,72 @@ flowchart LR
   C --> J["reel.json"]
   J --> B["cut, build, cover"]
   W -- "originals, read-only" --> B
-  B --> M["compose, music"]
+  B --> M["compose, music (optional)"]
   M --> O["Finished reels"]
   J --> T["story: STORY.md"]
-  O --> R(("I react")) --> J
+  O --> R(("You react")) --> J
 ```
 
-[Wander](https://github.com/Jcube101/wander) goes first: it works out when and where each shot happened and makes small copies. This tool reads those, then cuts from the originals.
+## You need Wander first
+
+This tool doesn't read your camera folders directly. **[Wander](https://github.com/Jcube101/wander)** runs first: it works out when and where each photo and video was taken, and makes small 720p copies in a `_tripmap` folder inside the trip folder. trip-reels reads those copies to look, and cuts from your originals. It never changes anything in the trip folder.
 
 ## Set up
 
-Needs Python 3.9+, FFmpeg on the PATH, and a trip already built with Wander.
+Tested on **Windows only** (PowerShell). It's plain Python and FFmpeg, so macOS and Linux may work, but nobody has tried.
 
+1. Python 3.9 or newer, and [FFmpeg](https://ffmpeg.org/download.html) on the PATH (`ffmpeg -version` should answer).
+2. [Claude Code](https://claude.com/claude-code), to edit by talking. Optional: every step also works by hand.
+3. A trip folder already built with Wander, including its full build (the 720p copies).
+4. In this folder:
+   ```powershell
+   python -m pip install -r requirements.txt
+   copy .env.example .env
+   ```
+5. For scoring and music only: put a Google AI Studio key in `.env` as `GEMINI_API_KEY`. Use the paid tier: on the free tier, Google can use what you send to improve its products.
+
+## Quick start
+
+1. Tell trip-reels where the trip is. Create `trips/lisbon-2025/trip.json` (see [examples/](examples/)):
+   ```json
+   {"title": "Lisbon 2025", "folder": "D:/Lisbon 2025"}
+   ```
+2. Open Claude Code in this folder and say **"new reel for Lisbon, the Alfama days"**. The `edit-reel` skill takes over. It checks the footage, tells you what scoring would cost and waits for your yes, pitches up to three ideas, and builds a first cut.
+3. Watch `trips/lisbon-2025/<reel>/out/<reel>-preview.mp4`. The numbers burned into it are how you talk about shots: "12 is boring", "something calmer before the market".
+4. When you're happy, it cuts the final reel from your originals: a silent version, a version with the real sound, and a cover image.
+
+By hand, the same thing:
 ```powershell
-pip install -r requirements.txt
-copy .env.example .env    # needed for scoring and music
+python reel.py status lisbon-2025/alfama     # where it stands, and what scoring would cost
+python reel.py tag lisbon-2025/alfama        # score every moment (asks before spending)
+python reel.py find lisbon-2025/alfama street no-night
+python reel.py preview lisbon-2025/alfama
 ```
+[RUNBOOK.md](RUNBOOK.md) has every step: new footage, a new trip, posting, going back a version, errors.
 
-## Edit a reel by talking to it
+## Your preferences
 
-```powershell
-cd C:\Users\jobjo\Github\trip-reels
-claude --agent video-editor
-```
+Put lasting preferences in `trips/preferences.md`, one line each, and the skill follows them. For example: "Silent by default: I add songs in Instagram", "No words on screen", "Leave out nightclub footage". When you state a new lasting preference while editing, Claude tells you and adds it there.
 
-Then say what you think: "12 is boring", "look closer at the Jenga video", "something calmer before karaoke", "go back to yesterday's version". It looks at the footage, shows you options to watch, and re-cuts.
+## What leaves your computer
 
-## Start a new reel
+- **Google Gemini sees your footage when you score it.** `tag` and `ask` send small frames from your videos (three 360x640 frames per 4-second moment) and Wander's small copy of each photo to Google's Gemini API. Nothing is sent until you agree to the cost shown. `compose` sends only the text of music prompts.
+- **Claude sees the frames it looks at.** When Claude Code views a sheet, close-up or search result, those images go to Anthropic as part of the conversation. It searches Gemini's scores first so it looks at as few as possible.
+- **Nothing else.** Your originals, cuts, scores and `trips/` stay on your computer, and `trips/` and `work/` are gitignored. Claude never posts anything. You do.
 
-The same way in: run `claude --agent video-editor` and say "new reel for Koh Tao". It checks the footage is scored (asking before it spends anything), pitches ideas and waits for you to pick.
+## What costs money
 
-Step-by-step for everything else (setup, new footage, a new trip, posting, going back a version, errors, costs): [RUNBOOK.md](RUNBOOK.md).
+| Command | Cost |
+|---|---|
+| `tag` | About $0.0002 a moment (4 seconds of video, or one photo). 900 moments is about $0.18 |
+| `ask "..."` | About the same per moment, for one question. `--where` asks only about moments that pass a search, for less |
+| `compose` | $0.10 a music track (Google's Lyria) |
 
-## By hand
+Each shows the cost and asks first, and nothing is ever scored twice. Everything else is free to run. Claude looking at pictures uses your Claude plan's allowance, not money.
 
-`python reel.py --help` lists everything. All take `<trip>/<reel>`, such as `thailand-2026/bangkok`.
+## Commands
+
+`python reel.py --help` lists everything. All take `<trip>/<reel>`, such as `lisbon-2025/alfama`.
 
 | To | Commands | Cost |
 |---|---|---|
@@ -63,10 +98,8 @@ Step-by-step for everything else (setup, new footage, a new trip, posting, going
 | Finish | `cut`, `build`, `cover`, `story` | Free |
 | Music | `compose`, then `music` | $0.10 a track, asks first |
 
-**To use your own music,** drop any audio file into the reel's `music` folder and run `music` again.
-
-Finished files land in `trips/<trip>/<reel>/out/`. Photos, videos and music never go to GitHub.
+**To use your own music,** drop any audio file into the reel's `music` folder and run `music`.
 
 ## More
 
-[RUNBOOK](RUNBOOK.md) · [SPEC](SPEC.md) · [ROADMAP](ROADMAP.md) · [LEARNINGS](LEARNINGS.md) · [CONTRIBUTING](CONTRIBUTING.md) · [CLAUDE](CLAUDE.md)
+[RUNBOOK](RUNBOOK.md) · [SPEC](SPEC.md) · [ROADMAP](ROADMAP.md) · [LEARNINGS](LEARNINGS.md) · [CONTRIBUTING](CONTRIBUTING.md) · [CLAUDE](CLAUDE.md) · MIT [LICENSE](LICENSE)

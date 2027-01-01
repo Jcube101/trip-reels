@@ -13,6 +13,7 @@ Every command is  python reel.py <command> <trip>/<reel> [...]
   Search with Gemini Decision 2 (paid: cents; asks first)
     tag [--limit 10]             score every moment on the standard questions
     ask "Is the sea in view?"    score every moment on a new question, then show the best
+      [--where group night]      ...only the moments that pass that search, for less
     find smiling street no-night search the scores already paid for (free)
 
   Edit (free)
@@ -36,7 +37,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-FPS = "24000/1001"          # what the DJI Pocket 4P records
+FPS = "24000/1001"          # 23.976, what most phones and action cameras record
 W, H = 1080, 1920           # Instagram Reels
 BEAT = 0.5                  # seconds; shot lengths are multiples of this, so 120 BPM music fits every cut
 LYRIA = "lyria-4"
@@ -296,7 +297,7 @@ def agree(what, usd, a):
         if input("Go ahead? [y/N] ").strip().lower() == "y":
             return key
     except EOFError:
-        print("\nCan't ask here. Once Job has agreed to this cost, run it again with --yes.")
+        print("\nCan't ask here. Once the user has agreed to this cost, run it again with --yes.")
     print("Nothing sent, nothing spent.")
 
 
@@ -328,21 +329,27 @@ def pictures(reel, item):
     return out
 
 
-def unscored(scores, labels, questions):
-    """(item, moment start, questions not yet asked) for every moment in the reel's dates still missing an answer."""
+def unscored(scores, labels, questions, only=None):
+    """(item, moment start, questions not yet asked) for every moment in the reel's dates still missing an answer.
+
+    `only`, if given, is a set of (item id, moment start) pairs to limit it to."""
     todo = []
     for item in labels.values():
         for start in moments(item):
+            if only is not None and (item["id"], float(start)) not in only:
+                continue
             missing = [q for q in questions if q not in scores.get(item["id"], {}).get(f"{start:g}", {})]
             if missing:
                 todo.append((item, start, missing))
     return todo
 
 
-def score(reel, questions, a):
-    """Ask only what hasn't been asked before. Saves as it goes, so a stopped run loses nothing."""
-    scores = load_scores(reel)
-    todo = unscored(scores, reel.labels, questions)
+def score(reel, questions, a, only=None, scores=None):
+    """Ask only what hasn't been asked before. Saves as it goes, so a stopped run loses nothing.
+
+    `only` is a set of (item id, moment start) pairs: ask about those moments and no others."""
+    scores = load_scores(reel) if scores is None else scores
+    todo = unscored(scores, reel.labels, questions, only)
     todo = todo[:a.limit] if a.limit else todo
     if not todo:
         return True
@@ -403,12 +410,22 @@ def rank(scores, labels, terms):
     return sorted(out, key=lambda r: (-r[0], -r[1], r[2], r[3]))
 
 
-def show_best(reel, terms, count=24):
-    scores = load_scores(reel)
+def check_terms(scores, terms):
+    """Stop, in plain words, if any search term hasn't been scored yet."""
     known = {q for item in scores.values() for got in item.values() for q in got}
     unknown = [t for t in terms if t.removeprefix("no-") not in known]
     if unknown or not terms:
         sys.exit(f"Not scored yet: {', '.join(unknown) or 'nothing asked for'}. Scored: {', '.join(sorted(known)) or 'nothing, run tag first'}")
+
+
+def passing(scores, labels, terms):
+    """{(item id, moment start)} for every moment that `find` with these terms would accept: every term at 50% or more."""
+    return {(labels[label]["id"], start) for worst, _, label, start in rank(scores, labels, terms) if worst >= .5}
+
+
+def show_best(reel, terms, count=24):
+    scores = load_scores(reel)
+    check_terms(scores, terms)
     best, per_clip = [], {}
     for r in rank(scores, reel.labels, terms):
         if r[0] >= .5 and per_clip.get(r[2], 0) < 2:        # at most two moments a clip, so one long video can't fill the list
@@ -437,13 +454,26 @@ def cmd_tag(reel, a):
         print("Search with `find`. Names:", ", ".join(QUESTIONS))
 
 
+def question_name(question):
+    return "q-" + re.sub(r"[^a-z0-9]+", "-", question.lower()).strip("-")[:58]
+
+
 def cmd_ask(reel, a):
     question = " ".join(a.spots).strip()
     if not question:
         sys.exit('Give a yes/no question, e.g. ask "Is the sea in view?"')
-    name = "q-" + re.sub(r"[^a-z0-9]+", "-", question.lower()).strip("-")[:58]
-    if score(reel, {name: question}, a):
-        show_best(reel, [name])
+    name, where = question_name(question), [t.lower() for t in a.where or []]
+    scores, only = load_scores(reel), None
+    if where:
+        check_terms(scores, where)
+        only = passing(scores, reel.labels, where)
+        every = sum(len(moments(i)) for i in reel.labels.values())
+        print(f"{len(only)} of {every} moments pass `find {' '.join(where)}`. Asking only about those. "
+              f"All of them would be {dollars(cost(every))}.")
+        if not only:
+            return print("Nothing to ask about. Try a looser search.")
+    if score(reel, {name: question}, a, only, scores):
+        show_best(reel, [name] + where)
 
 
 def cmd_find(reel, a):
@@ -460,7 +490,7 @@ def cmd_status(reel, a):
     print(f"{reel.spec.get('title', reel.slug)}: {reel.spec['from']} to {reel.spec['to']}")
     print(f"Footage:  {len(videos)} videos ({sum(i['dur'] for i in videos) / 60:.0f} minutes), {len(reel.labels) - len(videos)} photos")
     print(f"Scored:   {total - todo} of {total} moments. Not scored: {todo}. To finish: {dollars(cost(todo))}" +
-          (" (run tag once Job agrees)" if todo else ""))
+          (" (run tag once the cost is agreed)" if todo else ""))
     _, length = timeline(reel.shots)
     print(f"Shots:    {len(reel.shots)}, {length:g} seconds" if reel.shots else "Shots:    none yet")
     files = version_files(reel)
@@ -470,13 +500,32 @@ def cmd_status(reel, a):
         print(f"Version:  {files[-1].stem} of {len(files)}, {v['saved']}, \"{v['note']}\". That's {same}")
     else:
         print("Version:  none saved yet")
-    silent = reel.out / f"{reel.slug}-silent.mp4"
+    print("Silent:  ", build_state(reel))
+
+
+def picture(shots):
+    """Only what changes the picture or the sound. Editing a `why` or a label doesn't make a build out of date."""
+    return [{k: s[k] for k in PICTURE if k in s} for s in shots]
+
+
+PICTURE = ("id", "in", "d", "brighten", "sound")
+
+
+def build_record(reel):
+    return reel.out / f"{reel.slug}-built.json"
+
+
+def build_state(reel):
+    """Whether the silent video was built from the shots in reel.json, judged by the shots `build` recorded."""
+    silent, record = reel.out / f"{reel.slug}-silent.mp4", build_record(reel)
     if not silent.exists():
-        print("Silent:   not built yet")
-    elif silent.stat().st_mtime < (reel.dir / "reel.json").stat().st_mtime:
-        print("Silent:   older than reel.json. If the shots changed, run cut and build again")
-    else:
-        print("Silent:   up to date with reel.json")
+        return "not built yet"
+    if not record.exists():
+        return "built before builds recorded their shots, so it can't tell. Run build to check (no re-cut needed)"
+    built = json.loads(record.read_text(encoding="utf8"))
+    if picture(built["shots"]) == picture(reel.shots):
+        return f"up to date with the shots in reel.json (built {built['built']})"
+    return f"built {built['built']} from different shots. Run cut and build again"
 
 
 # ---------- edit ----------
@@ -677,7 +726,14 @@ def cmd_build(reel, a):
     ffmpeg(*inputs, "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-r", FPS, "-c:v", "libx264", "-crf", 19,
            "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", natural)
     ffmpeg("-i", natural, "-map", "0:v", "-c", "copy", "-movflags", "+faststart", silent)
+    record_build(reel)
     print(f"{length:g} seconds -> {silent.name}, {natural.name}")
+
+
+def record_build(reel):
+    """Keep the shots this build used, so `status` can compare shots rather than file times."""
+    build_record(reel).write_text(json.dumps({"built": datetime.datetime.now().isoformat(timespec="seconds"), "shots": reel.shots},
+                                             indent=1, ensure_ascii=False) + "\n", encoding="utf8", newline="\n")
 
 
 def cmd_cover(reel, a):
@@ -766,6 +822,10 @@ def cmd_story(reel, a):
     print("STORY.md and storyboard written")
 
 
+# Commands that only read and write JSON, so they need neither FFmpeg nor the image libraries.
+NO_SETUP = {"status", "show", "versions", "save", "restore", "drop", "move", "swap", "add"}
+
+
 def check_setup():
     """Say what's missing in plain words, before any work or cost."""
     missing = [m for m in ("cv2", "numpy", "PIL") if importlib.util.find_spec(m) is None]
@@ -785,12 +845,14 @@ def main():
     p.add_argument("--d", type=float, help="shot length in seconds")
     p.add_argument("--why", help="the reason for a shot")
     p.add_argument("--limit", type=int, help="tag, ask: only the first N moments")
-    p.add_argument("--yes", action="store_true", help="paid commands: Job has already agreed to this cost")
+    p.add_argument("--where", nargs="+", metavar="TERM", help="ask: only moments that pass this search, as in find")
+    p.add_argument("--yes", action="store_true", help="paid commands: the user has already agreed to this cost")
     a = p.parse_args()
     need = {"look": 1, "close": 1, "ask": 1, "find": 1, "drop": 1, "move": 2, "swap": 2, "add": 2, "try": 1, "restore": 1}.get(a.command, 0)
     if len(a.spots) < need:
         p.error(f"{a.command} needs more. See python reel.py --help")
-    check_setup()
+    if a.command not in NO_SETUP:
+        check_setup()
     globals()["cmd_" + a.command](Reel(a.reel), a)
 
 
