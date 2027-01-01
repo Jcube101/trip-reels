@@ -20,10 +20,14 @@
 | `status` refused to run without OpenCV | Every command checked for the image libraries | Commands that only read JSON skip the check |
 | Asking a new question cost as much as a full `tag` | It asked every moment | `ask --where` asks only moments that pass a search |
 | Untracking `trips/` and then switching branches can delete it from disk | Git removes files a checkout says are gone, even if they're ignored now | Back up `trips/` and `work/` before such a merge, and check them after |
+| Stabilising a shot wasn't worth it, so `polish` doesn't offer it | It zoomed in noticeably on the face. A selfie from a moving bike measured worse afterwards (side-to-side wobble up from 14 to 32 pixels). The camera already smooths most clips, so few need it | Pick a steadier moment instead |
+| Brightening a whole night shot fogged the sky | The sky and the face got the same lift | `grade` works only inside a soft oval on the face, placed by looking at a frame, then checked on the first, middle and last frames |
+| Full-size originals took the editing app 83 seconds for 2 seconds of video | They're far bigger than the reel | Give it short, high-quality extracts at the reel's size |
+| Cleaning sound took 19 seconds as video, and under 1 as a `.wav` | The app was rendering every frame too | Sound fixes get their own sound file, and never touch the picture |
 
 ## Decisions
 - **The editor is a skill in the main conversation, not a subagent or a separate agent.** A subagent can't hold a back-and-forth; it does one job and reports. A skill works in any normal Claude Code session.
 - **Separate from Wander.** Wander keeps everything and maps it. This throws most of it away and cuts reels.
 - **The tool is public; the trips are not.** Everything personal lives in gitignored `trips/`: reels, preferences, plans.
-- **FFmpeg, not a video editor app, for now.** It's scriptable and predictable.
+- **FFmpeg does every cut and the final join.** It's scriptable and predictable. An editing app is optional, for the few shots that need `polish`, and a reel never depends on it.
 - **No autonomous agent.** The editor talks and proposes; the user decides.

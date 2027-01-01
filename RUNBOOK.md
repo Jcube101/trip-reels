@@ -13,6 +13,7 @@ copy .env.example .env
 - Put `TRIPS_ROOT` in `.env`: the folder that holds all your trip folders, such as `D:/`. Check it with `python reel.py trips`.
 - Put `GEMINI_API_KEY` in `.env` (paid tier). Only scoring and music need it.
 - FFmpeg has to be on the PATH. `ffmpeg -version` should answer.
+- Optional, for `polish`: put `POLISH_APP` in `.env`, the full path of the editing app's command-line program.
 - Optional: put lasting preferences in `trips/preferences.md` (see README).
 - Check it all works: `python reel.py status <trip>/<reel>`
 
@@ -59,6 +60,22 @@ It lists the folders directly under `TRIPS_ROOT` that Wander has built, and says
 {"title": "Lisbon 2025", "folder": "Lisbon 2025"}
 ```
 A trip kept somewhere else works too: put its full path in `folder`. Then start a reel.
+
+## Polish a shot
+Only for a shot that needs it. Say "the wind is loud in 5" or "my face is dark in 12"; the skill shows a before-and-after and waits for your yes.
+
+By hand, for shot 5. `--try` makes the video without changing the reel:
+```powershell
+python reel.py polish <trip>/<reel> 5 noise --try     # less wind and rumble
+python reel.py polish <trip>/<reel> 5 slow --try      # half speed
+python reel.py polish <trip>/<reel> 5 grade           # a frame with a grid, for placing the oval on the face
+python reel.py polish <trip>/<reel> 5 grade 540 800 300 420 --try
+```
+- Watch `out/<reel>-polish-5-<fix>.mp4`. Noise removal is the one to play with sound.
+- To keep it, run the same line without `--try`. It's quick, because the clip is already made.
+- For `grade`, look at the check picture it names: the oval has to stay on the face in the first, middle and last frames.
+- Undo: `polish <trip>/<reel> 5 slow off`, or `5 off` for everything.
+- Then `cut` and `build` as usual. After `noise` alone, the silent version stays exactly as it was.
 
 ## Post a reel
 ```powershell
@@ -127,6 +144,12 @@ Claude can't type "y" for you. Once you've agreed to the cost, it adds `--yes`.
 **`Stopped early: Google said ...`**
 What was scored is saved. Running it again carries on and only pays for the rest.
 
+**`Using the plain cut of V18, without ...`**
+That shot's `polish` didn't work, and the message says why. The reel is still fine to build. Fix the cause and run `cut` again, or remove it with `polish <trip>/<reel> <shot> off`.
+
+**`The polish app isn't set up`** or **`Can't find the polish app. Tried: ...`**
+Set `POLISH_APP` in `.env` to the full path of the editing app's command-line program.
+
 **`No V18 in this reel's dates.`**
 Labels depend on the reel's dates. Run `show` to see the current ones.
 
@@ -151,6 +174,6 @@ Only these three. Each shows the cost and asks first.
 | `ask "..."` | About the same per moment, for one question. `ask "..." --where group night` asks only moments that pass that search, and shows the lower cost |
 | `compose` | $0.10 a music track |
 
-Everything else is free: `trips`, `backup`, `status`, `find`, `show`, edits, `preview`, `try`, `cut`, `build`, `cover`, `story`, `music`.
+Everything else is free: `trips`, `backup`, `status`, `find`, `show`, edits, `polish`, `preview`, `try`, `cut`, `build`, `cover`, `story`, `music`.
 
 `look`, `close` and `sheets` cost nothing in money, but Claude viewing their pictures uses your Claude allowance, and sends those pictures to Anthropic. So it searches scores first and looks only at a shortlist.
