@@ -179,6 +179,38 @@ class Status(unittest.TestCase):
 
 
 
+class Backup(unittest.TestCase):
+    """Copies trips/ and the scores, checks them, skips what's already there, and never writes inside the repo or a trip folder."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.root, self.dest = self.tmp / "repo", self.tmp / "backup"
+        for path, text in {"trips/t/trip.json": "{}", "trips/t/r/reel.json": "{}", "trips/preferences.md": "- silent",
+                           "work/t/scores.json": "{}", "work/t/r/clips/x.mp4": "clip", "reel.py": "code"}.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text, encoding="utf8")
+
+    def test_copies_checks_and_skips(self):
+        self.assertEqual(reel.backup(self.root, self.dest), (4, 0))
+        got = sorted(p.relative_to(self.dest).as_posix() for p in self.dest.rglob("*") if p.is_file())
+        self.assertEqual(got, ["trips/preferences.md", "trips/t/r/reel.json", "trips/t/trip.json", "work/t/scores.json"])
+        self.assertEqual(reel.backup(self.root, self.dest), (0, 4))
+        (self.root / "trips/t/r/reel.json").write_text('{"shots": []}', encoding="utf8")
+        (self.root / "trips/preferences.md").unlink()                # gone here, kept in the backup
+        self.assertEqual(reel.backup(self.root, self.dest), (1, 2))
+        self.assertEqual((self.dest / "trips/t/r/reel.json").read_text(encoding="utf8"), '{"shots": []}')
+        self.assertTrue((self.dest / "trips/preferences.md").exists())
+
+    def test_refuses_inside_the_repo_or_a_trip_folder(self):
+        with self.assertRaises(SystemExit):
+            reel.backup(self.root, self.root / "backup")
+        footage = self.tmp / "footage"
+        with self.assertRaises(SystemExit) as e:
+            reel.backup(self.root, footage / "backup", [str(footage)])
+        self.assertIn("only ever read", str(e.exception))
+        self.assertFalse((footage / "backup").exists())
+
+
 class Examples(unittest.TestCase):
     """examples/ is what strangers copy, so it has to follow the rules reel.py and SPEC.md set."""
     base = Path(__file__).resolve().parents[1] / "examples" / "lisbon-2025"

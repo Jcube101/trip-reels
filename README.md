@@ -94,7 +94,7 @@ Each shows the cost and asks first, and nothing is ever scored twice. Everything
 | Score it, then ask it anything | `tag`, `ask` | Cents, asks first |
 | Search the scores | `find smiling street no-night` | Free |
 | Edit | `show`, `swap`, `add`, `drop`, `move`, `try`, `preview` | Free |
-| Keep and go back | `save`, `versions`, `restore` | Free |
+| Keep and go back | `save`, `versions`, `restore`, `backup` | Free |
 | Finish | `cut`, `build`, `cover`, `story` | Free |
 | Music | `compose`, then `music` | $0.10 a track, asks first |
 

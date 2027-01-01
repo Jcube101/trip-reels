@@ -1,6 +1,6 @@
 """trip-reels: turn a Wander trip folder into short vertical reels.
 
-Every command is  python reel.py <command> <trip>/<reel> [...]
+Every command is  python reel.py <command> <trip>/<reel> [...]   (backup takes no reel)
 
   Where it stands (free)
     status                       dates, footage, how much is scored and what the rest costs, shots, versions, build
@@ -30,9 +30,12 @@ Every command is  python reel.py <command> <trip>/<reel> [...]
     cover, story                 cover image; STORY.md and storyboard
     compose, music               Lyria tracks (paid; asks first); one reel per track
 
+  Keep (free)
+    backup                       copy all of trips/ and every trip's scores to BACKUP_DIR in .env, and check the copies
+
 The trip folder is only ever read. Everything written goes to trips/<trip>/<reel>/ and work/.
 """
-import argparse, base64, datetime, importlib.util, json, os, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.request
+import argparse, base64, datetime, hashlib, importlib.util, json, os, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -823,7 +826,70 @@ def cmd_story(reel, a):
 
 
 # Commands that only read and write JSON, so they need neither FFmpeg nor the image libraries.
-NO_SETUP = {"status", "show", "versions", "save", "restore", "drop", "move", "swap", "add"}
+NO_SETUP = {"status", "show", "versions", "save", "restore", "drop", "move", "swap", "add", "backup"}
+
+
+# ---------- 5. keep ----------
+
+def backup_files(root):
+    """(file, path relative to root) for everything worth keeping: all of trips/, and each trip's scores, which cost money."""
+    files = [f for f in (root / "trips").rglob("*") if f.is_file()] + list((root / "work").glob("*/scores.json"))
+    return [(f, f.relative_to(root)) for f in sorted(files)]
+
+
+def inside(path, folder):
+    try:
+        Path(path).resolve().relative_to(Path(folder).resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def backup(root, dest, trip_folders=()):
+    """Copy what's new or changed to dest, then check every copy byte for byte. Never deletes anything, here or there.
+
+    Returns (copied, unchanged). Refuses a destination inside this repo or inside a trip folder, which is read-only."""
+    dest = Path(dest)
+    if inside(dest, root):
+        sys.exit(f"{dest} is inside this repo. Choose a folder outside it.")
+    for folder in trip_folders:
+        if inside(dest, folder):
+            sys.exit(f"{dest} is inside the trip folder {folder}, which is only ever read. Choose a folder outside it.")
+    copied = unchanged = 0
+    for src, rel in backup_files(root):
+        target = dest / rel
+        want = sha256(src)
+        if target.exists() and target.stat().st_size == src.stat().st_size and sha256(target) == want:
+            unchanged += 1
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_name(target.name + ".part")
+        shutil.copy2(src, part)
+        if sha256(part) != want:
+            part.unlink()
+            sys.exit(f"The copy of {rel.as_posix()} didn't match. Nothing of it was kept. Check the drive and run backup again.")
+        os.replace(part, target)
+        copied += 1
+    return copied, unchanged
+
+
+def cmd_backup(a):
+    dest = os.environ.get("BACKUP_DIR") or sys.exit("Add BACKUP_DIR to .env first: a folder outside this repo and outside your trip folders, "
+                                                    "ideally on another drive.")
+    if not Path(dest).anchor or not Path(Path(dest).anchor).exists():
+        sys.exit(f"Can't reach {dest}. Is the drive connected?")
+    folders = [json.loads(t.read_text(encoding="utf8")).get("folder", "") for t in (ROOT / "trips").glob("*/trip.json")]
+    copied, unchanged = backup(ROOT, dest, [f for f in folders if f])
+    print(f"Backed up to {dest}: {copied} copied, {unchanged} already there. Every copy checked byte for byte. "
+          "Nothing is ever deleted from the backup.")
 
 
 def check_setup():
@@ -840,7 +906,7 @@ def main():
     load_env()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=[k[4:] for k in globals() if k.startswith("cmd_")], metavar="command")
-    p.add_argument("reel", help="<trip>/<reel>, as in the trips folder")
+    p.add_argument("reel", nargs="?", help="<trip>/<reel>, as in the trips folder")
     p.add_argument("spots", nargs="*", help="see above")
     p.add_argument("--d", type=float, help="shot length in seconds")
     p.add_argument("--why", help="the reason for a shot")
@@ -848,6 +914,10 @@ def main():
     p.add_argument("--where", nargs="+", metavar="TERM", help="ask: only moments that pass this search, as in find")
     p.add_argument("--yes", action="store_true", help="paid commands: the user has already agreed to this cost")
     a = p.parse_args()
+    if a.command == "backup":
+        return cmd_backup(a)
+    if not a.reel:
+        p.error(f"{a.command} needs a <trip>/<reel>, such as lisbon-2025/alfama")
     need = {"look": 1, "close": 1, "ask": 1, "find": 1, "drop": 1, "move": 2, "swap": 2, "add": 2, "try": 1, "restore": 1}.get(a.command, 0)
     if len(a.spots) < need:
         p.error(f"{a.command} needs more. See python reel.py --help")

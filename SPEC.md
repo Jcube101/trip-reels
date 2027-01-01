@@ -53,6 +53,9 @@ Labels such as V18 depend on the reel's dates and on what is archived in Wander.
 ## Versions, in `trips/<trip>/<reel>/versions/`
 `v1.json`, `v2.json`...: `note`, `saved`, `shots`. Local, like the rest of `trips/`. `restore` saves the current cut before going back.
 
+## Backup
+`backup` copies `trips/` and every `work/<trip>/scores.json` to `BACKUP_DIR` (from `.env`), keeping the same layout. It copies only new or changed files, checks each copy's SHA-256, and never deletes. It refuses a destination inside the repo or inside a trip folder.
+
 ## Outputs, in `out/`
 | File | What |
 |---|---|
