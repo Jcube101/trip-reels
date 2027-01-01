@@ -80,7 +80,19 @@ python reel.py preview <trip>/<reel>
 `restore` saves what you have first, so you can come back to it.
 
 ## Back up your reels
-`trips/` and `work/` are gitignored, so git doesn't keep them. Copy `trips/` somewhere safe now and then: it holds your `reel.json` files, versions and preferences. `work/` holds the scores you paid for; losing it means paying to score again.
+`trips/` and `work/` are gitignored, so git doesn't keep them. `trips/` holds your `reel.json` files, versions, music and preferences; `work/<trip>/scores.json` holds the scores you paid for.
+
+Once, put a folder in `.env`, outside this repo and outside your trip folders, ideally on another drive:
+```
+BACKUP_DIR=E:/trip-reels-backup
+```
+Then, after each editing session (free):
+```powershell
+python reel.py backup
+```
+It copies all of `trips/` and every trip's `scores.json`, skips what's already there, and checks every copy byte for byte. It never deletes anything from the backup, so a file you delete here stays there. Sheets and cut clips in `work/` aren't copied: `sheets` and `cut` make them again for free.
+
+To restore, copy the backup's `trips` and `work` folders back into this folder.
 
 ## Common errors
 **`Some Python libraries aren't installed yet`**
@@ -113,6 +125,9 @@ Run `cut`, then `build`.
 **`Not scored yet: ...`**
 Run `tag`, or `ask` for your own question. `--where` terms have to be scored already.
 
+**`Add BACKUP_DIR to .env first`** or **`Can't reach ...`**
+Set `BACKUP_DIR` (see "Back up your reels"), and plug in that drive.
+
 **`Silent: built before builds recorded their shots`**
 The video predates the build record. Run `build` (no re-cut needed if the clips are cut) and `status` can tell again.
 
@@ -125,6 +140,6 @@ Only these three. Each shows the cost and asks first.
 | `ask "..."` | About the same per moment, for one question. `ask "..." --where group night` asks only moments that pass that search, and shows the lower cost |
 | `compose` | $0.10 a music track |
 
-Everything else is free: `status`, `find`, `show`, edits, `preview`, `try`, `cut`, `build`, `cover`, `story`, `music`.
+Everything else is free: `backup`, `status`, `find`, `show`, edits, `preview`, `try`, `cut`, `build`, `cover`, `story`, `music`.
 
 `look`, `close` and `sheets` cost nothing in money, but Claude viewing their pictures uses your Claude allowance, and sends those pictures to Anthropic. So it searches scores first and looks only at a shortlist.
