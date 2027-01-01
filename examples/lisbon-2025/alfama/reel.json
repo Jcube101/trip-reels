@@ -23,10 +23,10 @@
  },
  "music_start": {"bright": 0.25},
  "shots": [
-  {"shot": "V2", "id": "a1b2c3d4e5f6", "in": 3.0, "d": 2.5, "why": "Opens on the wrong turn: a steep lane going nowhere obvious. A question to start on."},
+  {"shot": "V2", "id": "a1b2c3d4e5f6", "in": 3.0, "d": 2.5, "why": "Opens on the wrong turn: a steep lane going nowhere obvious. A question to start on.", "polish": {"noise": {"highpass": 150, "denoise": 90}}},
   {"shot": "P4", "id": "b2c3d4e5f607", "d": 1.5, "why": "Close on blue tiles. A change of distance after the wide lane.", "sound": {"id": "a1b2c3d4e5f6", "in": 6.0}},
   {"shot": "V5", "id": "d4e5f6071829", "in": 12.5, "d": 2.0, "why": "The tram squeezes past, almost touching the wall. The first real movement.", "brighten": 1.2},
-  {"shot": "V7", "id": "e5f607182930", "in": 41.0, "d": 1.5, "why": "Laundry overhead. Quiet, between two busy shots."},
+  {"shot": "V7", "id": "e5f607182930", "in": 41.0, "d": 1.5, "why": "Laundry overhead. Quiet, between two busy shots. Half speed, so the sheets drift.", "polish": {"slow": 0.5}},
   {"shot": "V9", "id": "c3d4e5f60718", "in": 4.5, "d": 3.0, "why": "The view over the river, held longest. Where the climb was going all along."}
  ]
 }

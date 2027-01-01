@@ -28,6 +28,15 @@ Every command is  python reel.py <command> <trip>/<reel> [...]   (trips and back
     preview                      fast, small, numbered cut of the whole reel
     save "calmer start"          keep this version | versions | restore 2
 
+  Polish one shot with a separate editing app (free, optional; makes a before-and-after video)
+    polish 5 noise               less wind and rumble. Sound only: the picture isn't touched
+    polish 5 slow                half speed. The shot stays as long on screen, so it uses half the footage
+    polish 5 grade               the shot's first frame with a grid, for placing an oval on the face; then
+    polish 5 grade 540 800 300 420   brighten inside that oval (centre x y, width, height), which follows the face
+      [--set exposure=0.7]       ...with other settings. Also for noise, such as denoise=60
+      [--try]                    ...only make the video; leave reel.json alone
+    polish 5                     what it has now | polish 5 slow off | polish 5 off
+
   Finish
     cut, build                   full quality from the originals: silent and natural sound
     cover, story                 cover image; STORY.md and storyboard
@@ -38,7 +47,7 @@ Every command is  python reel.py <command> <trip>/<reel> [...]   (trips and back
 
 The trip folder is only ever read. Everything written goes to trips/<trip>/<reel>/ and work/.
 """
-import argparse, base64, datetime, hashlib, importlib.util, json, os, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.request
+import argparse, base64, datetime, hashlib, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -52,6 +61,12 @@ DECISION = "gemini-decision-2"
 DECISION_USD = 0.10         # per million input tokens, output is free, checked 2 Jan 2027
 TOKENS_EACH = 2000          # per moment, for the estimate. The first real run (905 moments, 2 Jan 2027) used about 1,980
 MOMENT = 4.0                # seconds of video scored together, as three frames side by side
+
+# Polish: optional fixes for single shots, made by a separate editing app (POLISH_APP in .env), at the settings that worked on real footage. `reel.json` stores what each shot used.
+SLOW = 0.5                  # half speed only
+NOISE = {"highpass": 150, "denoise": 90}                                        # Hz, percent
+GRADE = {"exposure": 0.95, "shadows": 25, "highlights": -10, "feather": 130}    # inside the oval only; feather in pixels
+POLISH_LIMIT = 600          # seconds before one polish job counts as stuck
 
 # The standard questions. Names are what `find` uses. Changing a question means paying to ask it again.
 QUESTIONS = {
@@ -552,11 +567,22 @@ def cmd_status(reel, a):
     else:
         print("Version:  none saved yet")
     print("Silent:  ", build_state(reel))
+    if natural_state(reel):
+        print("Natural: ", natural_state(reel))
 
 
 def picture(shots):
-    """Only what changes the picture or the sound. Editing a `why` or a label doesn't make a build out of date."""
-    return [{k: s[k] for k in PICTURE if k in s} for s in shots]
+    """Only what changes the picture or the sound. Editing a `why` or a label doesn't make a build out of date.
+
+    Noise removal is left out: it has its own sound file and never touches the picture. See noises()."""
+    out = []
+    for s in shots:
+        out.append({**{k: s[k] for k in PICTURE if k in s}, **({"polish": look(s)} if look(s) else {})})
+    return out
+
+
+def noises(shots):
+    return [settings(s).get("noise") for s in shots]
 
 
 PICTURE = ("id", "in", "d", "brighten", "sound")
@@ -574,9 +600,31 @@ def build_state(reel):
     if not record.exists():
         return "built before builds recorded their shots, so it can't tell. Run build to check (no re-cut needed)"
     built = json.loads(record.read_text(encoding="utf8"))
-    if picture(built["shots"]) == picture(reel.shots):
+    now, was = picture(reel.shots), picture(built["shots"])
+    if was == now:
         return f"up to date with the shots in reel.json (built {built['built']})"
+    if picture(map(plain, built["shots"])) == picture(map(plain, reel.shots)):
+        which = shot_list(reel, [n for n in range(len(now)) if was[n] != now[n]])
+        if picture(built.get("wanted", [])) == now:
+            return f"built {built['built']}, with the plain cut for {which}: the polish wasn't ready. Run cut to see why, then build"
+        return f"built {built['built']}, before the polish changed on {which}. Run cut and build again"
     return f"built {built['built']} from different shots. Run cut and build again"
+
+
+def natural_state(reel):
+    """Only when noise removal is, or was, in play. Otherwise the natural version is as current as the silent one."""
+    record = build_record(reel)
+    built = json.loads(record.read_text(encoding="utf8"))["shots"] if record.exists() else []
+    if not any(noises(reel.shots) + noises(built)) or picture(built) != picture(reel.shots):
+        return None
+    changed = [n for n, (a, b) in enumerate(zip(noises(built), noises(reel.shots))) if a != b]
+    if not changed:
+        return "up to date, noise removal included"
+    return f"noise removal isn't up to date on {shot_list(reel, changed)}. Run cut and build again; the silent version won't change"
+
+
+def shot_list(reel, numbers):
+    return ", ".join(f"shot {n + 1} ({reel.shots[n]['shot']})" for n in numbers)
 
 
 # ---------- edit ----------
@@ -585,7 +633,7 @@ def cmd_show(reel, a):
     marks, length = timeline(reel.shots)
     for n, (t, s) in enumerate(marks, 1):
         at = f"@{s['in']:g}" if "in" in s else ""
-        print(f"{n:>2}  {t:>5g}s  {s['d']:g}s  {reel.names.get(s['id'], s['shot'])}{at}  {s['why']}")
+        print(f"{n:>2}  {t:>5g}s  {s['d']:g}s  {reel.names.get(s['id'], s['shot'])}{at}  {s['why']}{polish_note(s)}")
     print(f"{len(reel.shots)} shots, {length:g} seconds")
 
 
@@ -617,6 +665,8 @@ def cmd_swap(reel, a):
     if not a.why:
         sys.exit("Say why, with --why. STORY.md needs it.")
     n = reel.number(a.spots[0])
+    if settings(reel.shots[n]):
+        print(f"The old shot's polish went with it:{polish_note(reel.shots[n])}")
     reel.shots[n] = make_shot(reel, a.spots[1], a.d or reel.shots[n]["d"], a.why)
     reel.write()
     cmd_show(reel, a)
@@ -634,27 +684,37 @@ def cmd_add(reel, a):
     cmd_show(reel, a)
 
 
+def make_badge(name, png):
+    import cv2, numpy as np
+    badge = np.zeros((64, 24 + 22 * len(name), 4), np.uint8)
+    badge[:] = (0, 0, 0, 190)
+    cv2.putText(badge, name, (12, 44), 0, 1.1, (255, 255, 255, 255), 2, cv2.LINE_AA)
+    cv2.imencode(".png", badge)[1].tofile(str(png))
+    return png
+
+
 def quick(reel, shots, names, out):
     """A small, silent, labelled video from Wander's copies. For judging, not posting."""
-    import cv2, numpy as np
     w, h = 540, 960
     inputs, graph = [], ""
     for n, s in enumerate(shots):
-        item = reel.by_id[s["id"]]
-        if item["type"] == "photo":
+        item, polish, ready = reel.by_id[s["id"]], settings(s), used(reel, s)
+        if look(ready):
+            inputs += ["-t", s["d"], "-i", clip_path(reel, ready)]
+            fit = f"scale={w}:{h}"
+        elif item["type"] == "photo":
             inputs += ["-loop", 1, "-framerate", 24, "-t", s["d"], "-i", reel.bundle / item["media"]]
             fit = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
         else:
-            inputs += ["-ss", s["in"], "-t", s["d"], "-i", reel.bundle / item["media"]]
+            inputs += ["-ss", s["in"], "-t", footage(s), "-i", reel.bundle / item["media"]]
             fit = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+            if "slow" in polish:
+                fit = f"setpts=PTS/{SLOW}," + fit
+            if "grade" in polish:
+                print(f"{s['shot']}'s grade isn't shown here until `cut` has made it.")
         graph += f"[{n}:v]{fit},fps=24,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=duration={s['d']},setpts=PTS-STARTPTS[c{n}];"
     for n, name in enumerate(names):
-        badge = np.zeros((64, 24 + 22 * len(name), 4), np.uint8)
-        badge[:] = (0, 0, 0, 190)
-        cv2.putText(badge, name, (12, 44), 0, 1.1, (255, 255, 255, 255), 2, cv2.LINE_AA)
-        png = reel.work / f"badge-{n}.png"
-        cv2.imencode(".png", badge)[1].tofile(str(png))
-        inputs += ["-i", png]
+        inputs += ["-i", make_badge(name, reel.work / f"badge-{n}.png")]
         graph += f"[c{n}][{len(shots) + n}:v]overlay=16:16[v{n}];"
     graph += "".join(f"[v{n}]" for n in range(len(shots))) + f"concat=n={len(shots)}:v=1[v]"
     ffmpeg(*inputs, "-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", 26,
@@ -713,14 +773,30 @@ def cmd_restore(reel, a):
 # ---------- 2. cut and build ----------
 
 def clip_path(reel, s):
-    return reel.work / "clips" / f"{s['id']}_{s.get('in', 0)}_{s['d']}.mp4"
+    """Slow motion and grading add their settings to the name, so changing them makes a new clip and keeps the old one."""
+    fixes = look(s)
+    if fixes and "grade" not in fixes:
+        fixes["brighten"] = s.get("brighten")       # a graded clip starts from the original, without `brighten`
+    return reel.work / "clips" / f"{s['id']}_{s.get('in', 0)}_{s['d']}{'_p' + tag(fixes) if fixes else ''}.mp4"
+
+
+def tag(settings):
+    return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:10]
+
+
+FILL = f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},fps={FPS}"
+
+
+def level(d):
+    """Every shot's sound: one loudness, and tiny fades so cuts don't click."""
+    return f"loudnorm=I=-18:TP=-2,aresample=48000,afade=t=in:d=0.06,afade=t=out:st={d - .06:.2f}:d=0.06"
 
 
 def cut_video(reel, s, out):
-    vf = f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},fps={FPS}"
+    vf = FILL
     if s.get("brighten"):
         vf += f",eq=gamma={s['brighten']}"
-    af = f"loudnorm=I=-18:TP=-2,aresample=48000,afade=t=in:d=0.06,afade=t=out:st={s['d'] - .06:.2f}:d=0.06"
+    af = level(s["d"])
     ffmpeg("-ss", s["in"], "-t", s["d"], "-i", reel.original(reel.item(s)), "-map", "0:v:0", "-map", "0:a:0",
            "-vf", vf + ",format=yuv420p", "-af", af, "-ac", 2, "-c:v", "libx264", "-crf", 17, "-preset", "fast",
            "-c:a", "aac", "-b:a", "192k", out)
@@ -746,45 +822,87 @@ def cut_photo(reel, s, out):
 
 
 def cmd_cut(reel, a):
-    """Skips shots already cut, so it is safe to stop and re-run."""
+    """Skips shots already cut, so it is safe to stop and re-run. A polish that fails is reported, and the plain cut is used."""
     def one(s):
-        final = clip_path(reel, s)
-        if final.exists():
-            return
-        part = final.with_name("part-" + final.name)
-        (cut_photo if reel.item(s)["type"] == "photo" else cut_video)(reel, s, part)
-        os.replace(part, final)
-        print("cut", s["shot"], flush=True)
+        try:
+            make_clip(reel, s)
+        except Exception as e:
+            if not look(s):
+                raise                               # not a polish problem: the plain cut itself failed
+            print(f"Using the plain cut of {s['shot']}, without {name_polish(plain(s, drop='noise'))}. {e}", flush=True)
+            s = plain(s, keep="noise")
+            make_clip(reel, s)
+        try:
+            make_sound(reel, s)
+        except Exception as e:
+            print(f"Using {s['shot']}'s sound as it was filmed, without noise removal. {e}", flush=True)
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(one, reel.shots))
 
 
+def make_clip(reel, s):
+    final = clip_path(reel, s)
+    if final.exists():
+        return
+    part = final.with_name("part-" + final.name)
+    if look(s):
+        polish_video(reel, s, part)
+    else:
+        (cut_photo if reel.item(s)["type"] == "photo" else cut_video)(reel, s, part)
+    os.replace(part, final)
+    print("cut", s["shot"] + (f" with {name_polish(plain(s, drop='noise'))}" if look(s) else ""), flush=True)
+
+
 def cmd_build(reel, a):
-    missing = [s["shot"] for s in reel.shots if not clip_path(reel, s).exists()]
+    shots = [used(reel, s) for s in reel.shots]
+    missing = [s["shot"] for s in shots if not clip_path(reel, s).exists()]
     if missing:
         sys.exit(f"Run `cut` first. Missing: {', '.join(missing)}")
+    for n, (want, got) in enumerate(zip(reel.shots, shots), 1):
+        lost = [k for k in settings(want) if k not in settings(got)]
+        if lost:
+            print(f"Warning: shot {n} ({want['shot']}) is in without {' and '.join(POLISH.get(k, k) for k in lost)}. Run `cut` to make it, or to see why it can't.")
     if off_beat(reel.shots):
         print("Warning: not a multiple of half a second, so music won't line up:", ", ".join(off_beat(reel.shots)))
     _, length = timeline(reel.shots)
-    inputs, graph = [], ""
-    for n, s in enumerate(reel.shots):
+    natural, silent, record = reel.out / f"{reel.slug}-natural.mp4", reel.out / f"{reel.slug}-silent.mp4", build_record(reel)
+    was = json.loads(record.read_text(encoding="utf8"))["shots"] if silent.exists() and record.exists() else None
+    sound_only = was is not None and picture(was) == picture(shots) and noises(was) != noises(shots)
+    inputs, extra, graph = [], [], ""
+    for n, s in enumerate(shots):
         inputs += ["-i", clip_path(reel, s)]
-        graph += (f"[{n}:v]trim=duration={s['d']},setpts=PTS-STARTPTS,setsar=1[v{n}];"
-                  f"[{n}:a]apad,atrim=duration={s['d']},asetpts=PTS-STARTPTS[a{n}];")
-    graph += "".join(f"[v{n}][a{n}]" for n in range(len(reel.shots))) + f"concat=n={len(reel.shots)}:v=1:a=1[v][j];"
+        ear = n
+        if settings(s).get("noise"):
+            ear = len(shots) + len(extra) // 2
+            extra += ["-i", sound_path(reel, s)]
+        if not sound_only:
+            graph += f"[{n}:v]trim=duration={s['d']},setpts=PTS-STARTPTS,setsar=1[v{n}];"
+        graph += f"[{ear}:a]apad,atrim=duration={s['d']},asetpts=PTS-STARTPTS[a{n}];"
+    inputs += extra
+    if sound_only:
+        graph += "".join(f"[a{n}]" for n in range(len(shots))) + f"concat=n={len(shots)}:v=0:a=1[j];"
+    else:
+        graph += "".join(f"[v{n}][a{n}]" for n in range(len(shots))) + f"concat=n={len(shots)}:v=1:a=1[v][j];"
     graph += f"[j]alimiter=limit=0.8,afade=t=out:st={length - 1.5}:d=1.5[a]"
-    natural, silent = reel.out / f"{reel.slug}-natural.mp4", reel.out / f"{reel.slug}-silent.mp4"
+    if sound_only:                                  # only noise removal changed: keep the silent video exactly as it is
+        ffmpeg(*inputs, "-i", silent, "-filter_complex", graph, "-map", f"{len(inputs) // 2}:v", "-map", "[a]", "-c:v", "copy",
+               "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", natural)
+        record_build(reel, shots)
+        return print(f"{length:g} seconds -> {natural.name}. Only the sound changed, so {silent.name} is as it was")
     ffmpeg(*inputs, "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-r", FPS, "-c:v", "libx264", "-crf", 19,
            "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", natural)
     ffmpeg("-i", natural, "-map", "0:v", "-c", "copy", "-movflags", "+faststart", silent)
-    record_build(reel)
+    record_build(reel, shots)
     print(f"{length:g} seconds -> {silent.name}, {natural.name}")
 
 
-def record_build(reel):
-    """Keep the shots this build used, so `status` can compare shots rather than file times."""
-    build_record(reel).write_text(json.dumps({"built": datetime.datetime.now().isoformat(timespec="seconds"), "shots": reel.shots},
-                                             indent=1, ensure_ascii=False) + "\n", encoding="utf8", newline="\n")
+def record_build(reel, shots=None):
+    """Keep the shots this build used, so `status` can compare shots rather than file times.
+
+    `shots` leaves out any polish that wasn't ready. `wanted` is then what reel.json asked for."""
+    shots = reel.shots if shots is None else shots
+    wanted = {} if shots == reel.shots else {"wanted": reel.shots}
+    build_record(reel).write_text(json.dumps({"built": datetime.datetime.now().isoformat(timespec="seconds"), "shots": shots, **wanted}, indent=1, ensure_ascii=False) + "\n", encoding="utf8", newline="\n")
 
 
 def cmd_cover(reel, a):
@@ -793,6 +911,410 @@ def cmd_cover(reel, a):
     ffmpeg("-ss", c["in"], "-i", reel.original(reel.by_id[c["id"]]), "-frames:v", 1, "-vf",
            f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H}", "-q:v", 2, out)
     print(out.name)
+
+
+# ---------- polish: fixes for single shots, made by a separate editing app ----------
+
+POLISH = {"slow": "half speed", "grade": "a brighter face", "noise": "noise removal"}
+
+
+def settings(s):
+    """A shot's polish with every setting filled in, or {}. What's in reel.json wins over the usual settings."""
+    usual = {"noise": NOISE, "grade": GRADE}
+    return {k: {**usual[k], **v} if k in usual and isinstance(v, dict) else v for k, v in raw_polish(s).items()}
+
+
+def raw_polish(s):
+    polish = s.get("polish") or {}
+    return polish if isinstance(polish, dict) else {str(polish): True}      # a slip by hand: check_polish explains it
+
+
+def look(s):
+    """The fixes that change the picture. Noise removal has its own sound file."""
+    return {k: v for k, v in settings(s).items() if k != "noise"}
+
+
+def plain(s, keep=None, drop=None):
+    """The shot without polish, or with only `keep`, or with all but `drop`."""
+    if "polish" not in s:
+        return s
+    left = {k: v for k, v in raw_polish(s).items() if k == keep or (drop and k != drop)}
+    return {**{k: v for k, v in s.items() if k != "polish"}, **({"polish": left} if left else {})}
+
+
+def name_polish(s):
+    return " and ".join(POLISH.get(k, k) for k in settings(s))
+
+
+def polish_note(s):
+    return f" ({name_polish(s)})" if settings(s) else ""
+
+
+def footage(s):
+    """Seconds of the original a shot uses. `d` is always its length on screen."""
+    return s["d"] * SLOW if "slow" in settings(s) else s["d"]
+
+
+def heard(s):
+    """Seconds of original sound to read: a touch extra when slowing it, because stretching loses the last few hundredths."""
+    return footage(s) + (.1 if "slow" in settings(s) else 0)
+
+
+def used(reel, s):
+    """The shot as it can be built now: without any polish whose file isn't there. `cut` makes those files."""
+    if not settings(s):
+        return s
+    if not clip_path(reel, s).exists():
+        s = plain(s, keep="noise")
+    return s if sound_path(reel, s).exists() else plain(s, drop="noise")
+
+
+def check_polish(reel, s):
+    """Stop on anything the app couldn't do, in plain words. reel.json can be edited by hand."""
+    item, polish = reel.item(s), settings(s)
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if item["type"] != "video":
+        raise RuntimeError("Polish is for videos, and this is a photo.")
+    unknown = [k for k in polish if k not in POLISH]
+    if unknown:
+        raise RuntimeError(f"There's no polish called {', '.join(unknown)}. There is: {', '.join(POLISH)}.")
+    if "slow" in polish and polish["slow"] != SLOW:
+        raise RuntimeError(f"Slow motion is half speed only: \"slow\": {SLOW}.")
+    for fix, names in (("noise", set(NOISE)), ("grade", set(GRADE) | {"mask"})):
+        if fix in polish and (not isinstance(polish[fix], dict) or set(polish[fix]) != names
+                              or not all(number(v) for k, v in polish[fix].items() if k != "mask")):
+            raise RuntimeError(f"`{fix}` takes numbers for {', '.join(sorted(names - {'mask'}))}{', and a mask' if fix == 'grade' else ''}.")
+    if "grade" in polish:
+        mask = polish["grade"]["mask"]
+        if not (isinstance(mask, list) and len(mask) == 4 and all(number(v) for v in mask)
+                and 0 <= mask[0] <= W and 0 <= mask[1] <= H and mask[2] > 0 and mask[3] > 0):
+            raise RuntimeError(f"The mask is four numbers: centre x, centre y, width, height, in a {W} x {H} picture.")
+    if s["in"] + footage(s) > item["dur"] + 1e-6:
+        raise RuntimeError(f"The moment is too short: {s['d']:g}s on screen needs {footage(s):g}s of footage from {s['in']:g}s, "
+                           f"and {s['shot']} ends at {item['dur']:g}s.")
+
+
+def without_secrets(env):
+    """.env is loaded into the environment, and the app has no business with the API keys in it."""
+    return {k: v for k, v in env.items() if not re.search("KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", k.upper())}
+
+
+class PolishApp:
+    """One session of the editing app, with no window, driven by its own commands over MCP. Only ever given files inside `home`, never an original.
+
+    Every problem (not installed, a refused command, stuck, a missing result) is an exception, and `cut` falls back."""
+    one_at_a_time = threading.Lock()
+
+    def __init__(self, home):
+        path = os.environ.get("POLISH_APP")
+        if not path:
+            raise RuntimeError("The polish app isn't set up: add POLISH_APP to .env, the full path of its command-line program.")
+        if not Path(path).is_file():
+            raise RuntimeError(f"Can't find the polish app. Tried: {path}. Check POLISH_APP in .env.")
+        self.name = Path(path).stem
+        self.exe, self.home, self.calls, self.stuck = path, Path(home), 0, False
+
+    def __enter__(self):
+        self.one_at_a_time.acquire()
+        try:
+            # its own settings and logs go in `home` too, so the user's own are left alone
+            self.app = subprocess.Popen([self.exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                        cwd=self.home, env={**without_secrets(os.environ), "LOCALAPPDATA": str(self.home), "APPDATA": str(self.home)})
+        except BaseException:
+            self.one_at_a_time.release()
+            raise
+        self.timer = threading.Timer(POLISH_LIMIT, self.give_up)
+        self.timer.daemon = True
+        self.timer.start()
+        try:
+            self.ask("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "reel", "version": "1"}})
+            self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            self.run("file.newSequence", name="shot", width=W, height=H, fps=24000 / 1001, video=1, audio=1)
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        self.timer.cancel()
+        try:
+            self.app.stdin.close()
+            self.app.wait(10)
+        except (OSError, subprocess.TimeoutExpired):
+            self.app.kill()
+            self.app.wait()
+        finally:
+            self.app.stdout.close()
+            self.one_at_a_time.release()
+
+    def give_up(self):
+        self.stuck = True
+        self.app.kill()
+
+    def send(self, message):
+        try:
+            self.app.stdin.write((json.dumps(message) + "\n").encode())
+            self.app.stdin.flush()
+        except OSError:
+            raise RuntimeError(f"{self.name} stopped unexpectedly.")
+
+    def ask(self, method, params):
+        self.calls += 1
+        self.send({"jsonrpc": "2.0", "id": self.calls, "method": method, "params": params})
+        for line in self.app.stdout:
+            try:
+                reply = json.loads(line)
+            except ValueError:
+                continue
+            if reply.get("id") == self.calls:
+                if "error" in reply:
+                    raise RuntimeError(f"{self.name} said: {str(reply['error'].get('message'))[:300]}")
+                return reply["result"]
+        raise RuntimeError(f"{self.name} was stuck for {POLISH_LIMIT} seconds, so it was stopped." if self.stuck
+                           else f"{self.name} stopped unexpectedly.")
+
+    def run(self, command, **params):
+        got = self.ask("tools/call", {"name": "command_run", "arguments": {"id": command, "params": params}})
+        text = "".join(c.get("text", "") for c in got.get("content", []))
+        if got.get("isError"):
+            raise RuntimeError(f"{self.name} couldn't do {command}: {text[:300]}")
+        try:
+            return json.loads(text)
+        except ValueError:
+            return {}
+
+    def place(self, file, track):
+        item = self.run("file.import", paths=[str(file)])["items"][0]
+        return self.run("timeline.place", item=item, track=track, frame=0, insert=False)["clips"]
+
+    def effect(self, clip, name, **values):
+        n = self.run("effects.apply", clips=[clip], effect=name)["applied"][0]["index"]
+        for param, value in values.items():
+            self.run("effects.setParam", clip=clip, effect=n, param=param, value=value)
+        return n
+
+    def export(self, out, **how):
+        got = self.run("file.exportMedia", path=str(out), wait=True, **how)
+        if got.get("offlineMedia") or not Path(out).is_file() or not Path(out).stat().st_size:
+            raise RuntimeError(f"{self.name} didn't produce a result.")
+        return got.get("result", {}).get("frames", 0)
+
+
+PRORES = {"format": "prores", "proresProfile": "hq", "audio": False}
+
+
+def scratch(reel):
+    """A temporary folder inside work/, for the extracts and the app's own files."""
+    return Path(tempfile.mkdtemp(prefix="polish-", dir=reel.work)).resolve()
+
+
+def polish_video(reel, s, out):
+    """Slow motion and grading. The app gets a short 10-bit extract, already at the reel's size; FFmpeg makes the finished clip."""
+    check_polish(reel, s)
+    polish, home = settings(s), scratch(reel)
+    try:
+        clip = home / "extract.mov"
+        # a few frames more than needed, if there are any, so the last frames have something to move towards
+        ffmpeg("-ss", s["in"], "-t", footage(s) + .125, "-i", reel.original(reel.item(s)), "-map", "0:v:0", "-vf", FILL,
+               "-c:v", "prores_ks", "-profile:v", 3, "-pix_fmt", "yuv422p10le",
+               "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", clip)
+        where = None
+        if "grade" in polish:
+            clip, where = grade(home, clip, polish["grade"], footage(s))
+        if "slow" in polish:                        # after grading, so the mask follows real frames, not invented ones
+            clip = slow(home, clip, s["d"])
+        vf = f"fps={FPS},tpad=stop_mode=clone:stop_duration=1"
+        if s.get("brighten") and "grade" not in polish:
+            vf += f",eq=gamma={s['brighten']}"
+        stretch = f"atempo={SLOW}," if "slow" in polish else ""
+        ffmpeg("-i", clip, "-ss", s["in"], "-t", heard(s), "-i", reel.original(reel.item(s)), "-map", "0:v:0", "-map", "1:a:0",
+               "-vf", vf + ",format=yuv420p", "-af", stretch + level(s["d"]), "-t", s["d"], "-ac", 2, "-c:v", "libx264", "-crf", 17,
+               "-preset", "fast", "-c:a", "aac", "-b:a", "192k", out)
+        if where:
+            clip_path(reel, s).with_suffix(".json").write_text(json.dumps(where), encoding="utf8")
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def grade(home, clip, how, seconds):
+    """Brighten inside a soft oval that starts on the face in the first frame and follows it.
+
+    Returns the new clip, and the oval's centre in the first, middle and last frames."""
+    out = home / "graded.mov"
+    with PolishApp(home) as app:
+        v = app.place(clip, "V1")[0]
+        fx = app.effect(v, "lumetri", exposure=how["exposure"], shadows=how["shadows"], highlights=how["highlights"])
+        x, y, w, h = how["mask"]
+        app.run("masks.add", clip=v, effect=fx, shape="ellipse", center=[x, y], size=[w, h])
+        app.run("masks.set", clip=v, effect=fx, mask=0, feather=how["feather"])
+        got = app.run("masks.track", clip=v, effect=fx, mask=0, direction="forward", method="position", wait=True).get("status", {})
+        if not got.get("finished") or got.get("done") != got.get("total"):
+            raise RuntimeError(f"{app.name} lost the face before the end of the shot.")
+        where = []
+        for at in (0, seconds / 2, seconds - .05):
+            points = app.run("masks.list", clip=v, time=int(at * 254016000000))["masks"][0]["path"]["vertices"]     # its ticks per second
+            where.append([round(sum(p["p"][k] for p in points) / len(points)) for k in (0, 1)])
+        if app.export(out, **PRORES) < seconds * 23.976 - 1:
+            raise RuntimeError(f"{app.name}'s result was too short.")
+    return out, where
+
+
+def slow(home, clip, seconds):
+    """Half speed. The frames in between are worked out from the movement (optical flow)."""
+    out = home / "slow.mov"
+    with PolishApp(home) as app:
+        placed = app.place(clip, "V1")
+        app.run("clip.speedDuration", clips=placed, speed=SLOW * 100, ripple=False, interpolation="opticalFlow")
+        if app.export(out, **PRORES) < seconds * 23.976 - 3:        # the last frame or two can be missing where the video ends
+            raise RuntimeError(f"{app.name}'s result was too short.")
+    return out
+
+
+def sound_path(reel, s):
+    """The cleaned sound of a shot, or its clip if there's nothing to clean. Kept apart so the picture never has to be cut again."""
+    noise = settings(s).get("noise")
+    if not noise:
+        return clip_path(reel, s)
+    return reel.work / "clips" / f"{s['id']}_{s.get('in', 0)}_{s['d']}_s{tag({'noise': noise, 'slow': 'slow' in settings(s)})}.wav"
+
+
+def make_sound(reel, s):
+    final = sound_path(reel, s)
+    if final.exists():
+        return
+    check_polish(reel, s)
+    home, noise, part = scratch(reel), settings(s)["noise"], final.with_name("part-" + final.name)
+    try:
+        ffmpeg("-ss", s["in"], "-t", heard(s), "-i", reel.original(reel.item(s)), "-map", "0:a:0", "-ac", 2, "-ar", 48000,
+               "-c:a", "pcm_s16le", home / "extract.wav")
+        with PolishApp(home) as app:
+            a = app.place(home / "extract.wav", "A1")[0]
+            app.effect(a, "highpass", cutoff=noise["highpass"])
+            app.effect(a, "denoise", amount=noise["denoise"])
+            app.export(home / "clean.wav", format="wav", audio=True)
+        stretch = f"atempo={SLOW}," if "slow" in settings(s) else ""
+        ffmpeg("-i", home / "clean.wav", "-af", stretch + level(s["d"]), "-t", s["d"], "-ac", 2, "-c:a", "pcm_s16le", part)
+        os.replace(part, final)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    print("cleaned the sound of", s["shot"], flush=True)
+
+
+def mask_grid(reel, s):
+    """The shot's first frame as it will be in the reel, with a grid to read positions from."""
+    import cv2, numpy as np
+    png, out = reel.work / "first-frame.png", reel.work / "sheets" / f"mask-{s['shot']}.jpg"
+    ffmpeg("-ss", s["in"], "-i", reel.original(reel.item(s)), "-frames:v", 1, "-vf", FILL, "-pix_fmt", "bgr24", png)
+    im = cv2.imdecode(np.fromfile(str(png), np.uint8), 1)
+    for k in range(100, H, 100):
+        bold = 2 if k % 500 == 0 else 1
+        cv2.line(im, (0, k), (W, k), (0, 255, 255), bold)
+        cv2.putText(im, str(k), (4, k - 6), 0, .8, (0, 255, 255), 2, cv2.LINE_AA)
+        if k < W:
+            cv2.line(im, (k, 0), (k, H), (0, 255, 255), bold)
+            cv2.putText(im, str(k), (k + 4, 28), 0, .8, (0, 255, 255), 2, cv2.LINE_AA)
+    cv2.imencode(".jpg", im, [1, 88])[1].tofile(str(out))
+    return out
+
+
+def mask_check(reel, s):
+    """First, middle and last frames of a graded shot: as they are, and below with the oval drawn where it followed the face."""
+    import cv2
+    clip, out = clip_path(reel, s), reel.work / "sheets" / f"mask-check-{s['shot']}.jpg"
+    where, size = json.loads(clip.with_suffix(".json").read_text(encoding="utf8")), settings(s)["grade"]["mask"][2:]
+    cap, clean, drawn = cv2.VideoCapture(str(clip)), [], []
+    for name, at, centre in zip(("first", "middle", "last"), (0, s["d"] / 2, s["d"] - .1), where):
+        cap.set(cv2.CAP_PROP_POS_MSEC, at * 1000)
+        ok, frame = cap.read()
+        if not ok:
+            raise RuntimeError(f"Couldn't read the {name} frame of {clip.name}.")
+        clean.append(tile(frame, name, 450, 800))
+        cv2.ellipse(frame, [int(v) for v in centre], [int(v / 2) for v in size], 0, 0, 360, (0, 255, 255), 4, cv2.LINE_AA)
+        drawn.append(tile(frame, name + ", with the oval", 450, 800))
+    write_grid(clean + drawn, 3, out)
+    return out
+
+
+def compare(reel, n, fix, before, after):
+    """The before-and-after. Pictures play side by side three times, without sound. Sounds play one after the other, twice."""
+    out = reel.out / f"{reel.slug}-polish-{n + 1}-{fix}.mp4"
+    labels = [make_badge(text, reel.work / f"badge-{text.lower()}.png") for text in ("BEFORE", "AFTER")]
+    end = ["-r", FPS, "-c:v", "libx264", "-crf", 17, "-preset", "fast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]
+    clips, d = [clip_path(reel, before), clip_path(reel, after)], before["d"]
+    fit = f"trim=duration={d},setpts=PTS-STARTPTS,setsar=1"
+    if fix != "noise":
+        ffmpeg("-i", clips[0], "-i", clips[1], "-i", labels[0], "-i", labels[1], "-filter_complex",
+               f"[0:v]{fit}[a];[1:v]{fit}[b];[a][2:v]overlay=16:16[x];[b][3:v]overlay=16:16[y];[x][y]hstack=shortest=1,"
+               f"split=3[p][q][r];[p][q][r]concat=n=3:v=1[v]", "-map", "[v]", *end)
+        return out
+    graph = "".join(f"[{k}:v]{fit}[c{k}];[c{k}][{k + 2}:v]overlay=16:16,split=2[v{k}][v{k + 2}];"
+                    f"[{k + 4}:a]apad,atrim=duration={d},asetpts=PTS-STARTPTS,asplit=2[a{k}][a{k + 2}];" for k in (0, 1))
+    ffmpeg("-i", clips[0], "-i", clips[1], "-i", labels[0], "-i", labels[1], "-i", sound_path(reel, before), "-i", sound_path(reel, after),
+           "-filter_complex", graph + "".join(f"[v{k}][a{k}]" for k in range(4)) + "concat=n=4:v=1:a=1[v][a]",
+           "-map", "[v]", "-map", "[a]", "-c:a", "aac", "-b:a", "192k", *end)
+    return out
+
+
+def cmd_polish(reel, a):
+    """Set or clear a fix on one shot, with a before-and-after to judge. Nothing is saved unless the fix worked."""
+    n = reel.number(a.spots[0])
+    s, fix, rest = reel.shots[n], a.spots[1] if len(a.spots) > 1 else None, a.spots[2:]
+    label = f"Shot {n + 1} ({s['shot']})"
+    if fix is None:
+        return print(f"{label}: {json.dumps(settings(s)) if settings(s) else 'no polish'}")
+    if fix == "off" or rest == ["off"]:
+        if fix != "off" and fix not in POLISH:
+            sys.exit(f"There's no polish called {fix}. There is: {', '.join(POLISH)}.")
+        reel.shots[n] = plain(s) if fix == "off" else plain(s, drop=fix)
+        reel.write()
+        return print(f"{label}: {name_polish(reel.shots[n]) or 'no polish'}")
+    if fix not in POLISH:
+        sys.exit(f"There's no polish called {fix}. There is: {', '.join(POLISH)}.")
+    if reel.item(s)["type"] != "video":
+        sys.exit(f"{label} is a photo. Polish is for videos.")
+    try:
+        numbers = [float(v) for v in rest]
+        changes = {k: float(v) for k, v in (pair.split("=") for pair in a.set or [])}
+    except ValueError:
+        sys.exit("Settings are numbers: polish 5 grade 540 800 300 420 --set exposure=0.7")
+    tidy = lambda v: int(v) if v == int(v) else v
+    if fix == "slow":
+        value = SLOW
+    else:
+        value = {**(NOISE if fix == "noise" else GRADE), **settings(s).get(fix, {}), **{k: tidy(v) for k, v in changes.items()}}
+    if numbers and (fix != "grade" or len(numbers) != 4):
+        sys.exit("Only grade takes numbers, and it takes four: centre x, centre y, width and height of the oval.")
+    if changes and fix == "slow":
+        sys.exit("Slow motion has no settings: it's half speed only.")
+    if numbers:
+        value["mask"] = [tidy(v) for v in numbers]
+    if fix == "grade" and "mask" not in value:
+        return print(f"Nothing changed yet. Look at the first frame and place an oval on the face: {mask_grid(reel, s)}\n"
+                     f"Then: polish {reel.name} {n + 1} grade <centre x> <centre y> <width> <height>")
+    before = plain(s, drop=fix)
+    after = {**s, "polish": {**raw_polish(s), fix: value}}
+    began = time.time()
+    try:
+        check_polish(reel, after)
+        for shot in (before, after):
+            make_clip(reel, shot)
+            make_sound(reel, shot)
+    except Exception as e:
+        sys.exit(f"{label} is unchanged. {e}")
+    print(f"{POLISH[fix].capitalize()} on shot {n + 1} ({s['shot']}): {time.time() - began:.0f}s")
+    if fix == "slow":
+        print(f"{s['d']:g}s on screen now uses {footage(after):g}s of footage, {s['in']:g} to {s['in'] + footage(after):g}s. "
+              "Half the frames are made up by the computer.")
+    if "grade" in settings(after) and fix != "noise":
+        print(f"Check the oval stays on the face: {mask_check(reel, after)}")
+        if fix == "grade" and s.get("brighten"):
+            print(f"`brighten` ({s['brighten']:g}) isn't used while the shot is graded.")
+    print(f"Before and after -> {compare(reel, n, fix, before, after)}")
+    if a.trial:
+        return print("Only a try: reel.json hasn't changed. Run it again without --try to keep it.")
+    reel.shots[n] = after
+    reel.write()
+    print(f"{label} now has {name_polish(after)}. To undo: polish {reel.name} {n + 1} {fix} off")
 
 
 # ---------- 3. music ----------
@@ -857,8 +1379,8 @@ def cmd_story(reel, a):
     for n, (t, s) in enumerate(marks, 1):
         i = reel.item(s)
         at = f"{int(s['in'] // 60)}:{s['in'] % 60:04.1f}" if "in" in s else "photo"
-        md.append(f"| {n} | {t:g} to {t + s['d']:g}s | `{i['orig']}` ({s['shot']}) | {at} | {s['why']} |")
-        cap = cv2.VideoCapture(str(clip_path(reel, s)))
+        md.append(f"| {n} | {t:g} to {t + s['d']:g}s | `{i['orig']}` ({s['shot']}) | {at} | {s['why']}{polish_note(used(reel, s))} |")
+        cap = cv2.VideoCapture(str(clip_path(reel, used(reel, s))))
         cap.set(cv2.CAP_PROP_POS_MSEC, s["d"] * 500)
         ok, frame = cap.read()
         if ok:
@@ -959,13 +1481,15 @@ def main():
     p.add_argument("--why", help="the reason for a shot")
     p.add_argument("--limit", type=int, help="tag, ask: only the first N moments")
     p.add_argument("--where", nargs="+", metavar="TERM", help="ask: only moments that pass this search, as in find")
+    p.add_argument("--set", nargs="+", metavar="NAME=NUMBER", help="polish: settings other than the usual ones")
+    p.add_argument("--try", dest="trial", action="store_true", help="polish: make the before-and-after without changing reel.json")
     p.add_argument("--yes", action="store_true", help="paid commands: the user has already agreed to this cost")
     a = p.parse_args()
     if a.command in ("trips", "backup"):
         return globals()["cmd_" + a.command](a)
     if not a.reel:
         p.error(f"{a.command} needs a <trip>/<reel>, such as lisbon-2025/alfama")
-    need = {"look": 1, "close": 1, "ask": 1, "find": 1, "drop": 1, "move": 2, "swap": 2, "add": 2, "try": 1, "restore": 1}.get(a.command, 0)
+    need = {"look": 1, "close": 1, "ask": 1, "find": 1, "drop": 1, "move": 2, "swap": 2, "add": 2, "try": 1, "restore": 1, "polish": 1}.get(a.command, 0)
     if len(a.spots) < need:
         p.error(f"{a.command} needs more. See python reel.py --help")
     if a.command not in NO_SETUP:

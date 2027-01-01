@@ -301,6 +301,268 @@ class Backup(unittest.TestCase):
         self.assertFalse((footage / "backup").exists())
 
 
+class Polish(unittest.TestCase):
+    """Optional fixes for single shots. FFmpeg and the editing app are stand-ins: neither is needed here."""
+    MASK = {"mask": [540, 800, 300, 420]}
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        folder = self.tmp / "trip-folder"
+        (folder / "_tripmap").mkdir(parents=True)
+        items = [{"id": "v1", "type": "video", "day": "2025-05-10", "t": 1, "dur": 12.0, "rel": "v1.mp4", "orig": "v1.mp4"},
+                 {"id": "v2", "type": "video", "day": "2025-05-10", "t": 2, "dur": 4.0, "rel": "v2.mp4", "orig": "v2.mp4"},
+                 {"id": "p1", "type": "photo", "day": "2025-05-10", "t": 3, "rel": "p1.jpg", "orig": "p1.jpg"}]
+        (folder / "_tripmap" / "trip.js").write_text("window.TRIP = " + json.dumps({"items": items}) + ";", encoding="utf8")
+        self.dir = self.tmp / "trips" / "t" / "r"
+        self.dir.mkdir(parents=True)
+        (self.tmp / "trips" / "t" / "trip.json").write_text(json.dumps({"title": "T", "folder": str(folder)}), encoding="utf8")
+        self.shots = [{"shot": "V0", "id": "v1", "in": 2.0, "d": 2.0, "why": "opens"}, {"shot": "V1", "id": "v2", "in": 1.0, "d": 1.5, "why": "ends"}]
+        self.ran = []
+        for p in (mock.patch.object(reel, "ROOT", self.tmp), mock.patch.object(reel, "ffmpeg", self.ffmpeg), mock.patch.dict(os.environ)):
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop("POLISH_APP", None)
+
+    def ffmpeg(self, *args):
+        self.ran.append([str(a) for a in args])
+        Path(args[-1]).write_bytes(b"made")
+
+    def reel(self, **polish):
+        """The reel, with `first` as the first shot's polish."""
+        if polish:
+            self.shots[0]["polish"] = polish
+        (self.dir / "reel.json").write_text(json.dumps({"title": "R", "from": "2025-05-10", "to": "2025-05-10", "shots": self.shots}), encoding="utf8")
+        return reel.Reel("t/r")
+
+    def saved(self):
+        return json.loads((self.dir / "reel.json").read_text(encoding="utf8"))["shots"]
+
+    def say(self, call, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            call(*args)
+        return out.getvalue()
+
+    def stops(self, call, *args):
+        with self.assertRaises(SystemExit) as e:
+            self.say(call, *args)
+        return str(e.exception)
+
+    def working_app(self):
+        """An app that does everything it's asked."""
+        def make(reel_, s, out):
+            reel.check_polish(reel_, s)
+            out.write_bytes(b"polished")
+
+        def clean(reel_, s):
+            if reel.settings(s).get("noise"):
+                reel.sound_path(reel_, s).write_bytes(b"clean")
+        for name, fake in (("polish_video", make), ("make_sound", clean), ("compare", lambda *a: "compared.mp4"), ("mask_check", lambda *a: "check.jpg"),
+                           ("mask_grid", lambda *a: "grid.jpg")):
+            p = mock.patch.object(reel, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def args(self, *spots, set=None, trial=False):
+        return types.SimpleNamespace(spots=[str(s) for s in spots], set=set, trial=trial, why="because", d=None)
+
+    def test_clip_names(self):
+        r, s = self.reel(), self.shots[0]
+        name = lambda **polish: reel.clip_path(r, {**s, "polish": polish}).name
+        self.assertEqual(reel.clip_path(r, s).name, "v1_2.0_2.0.mp4")               # as it always was
+        self.assertEqual(name(noise=reel.NOISE), "v1_2.0_2.0.mp4")                  # sound only: the same picture
+        graded = name(grade=self.MASK)
+        self.assertEqual(len({name(), name(slow=.5), graded, name(slow=.5, grade=self.MASK), name(grade={**self.MASK, "exposure": .5})}), 5)
+        self.assertEqual(graded, name(grade={**reel.GRADE, **self.MASK}))           # the usual settings, written out or not
+        bright = {**s, "brighten": 1.2}
+        self.assertEqual(graded, reel.clip_path(r, {**bright, "polish": {"grade": self.MASK}}).name)    # grade replaces brighten
+        self.assertNotEqual(name(slow=.5), reel.clip_path(r, {**bright, "polish": {"slow": .5}}).name)
+
+    def test_sound_names(self):
+        r, s = self.reel(), self.shots[0]
+        name = lambda **polish: reel.sound_path(r, {**s, "polish": polish}).name
+        self.assertEqual(len({name(), name(noise={}), name(noise={"denoise": 50}), name(noise={}, slow=.5)}), 4)
+        self.assertEqual(name(noise={}), name(noise={}, grade=self.MASK))
+
+    def test_slow_uses_half_the_footage(self):
+        s = self.shots[0]
+        self.assertEqual((reel.footage(s), reel.footage({**s, "polish": {"slow": .5}})), (2.0, 1.0))
+        self.assertEqual(reel.timeline([{**s, "polish": {"slow": .5}}])[1], 2.0)    # `d` is still the length on screen
+
+    def test_what_it_refuses(self):
+        r, s = self.reel(), self.shots[1]
+        ok = {"slow": .5, "noise": {}, "grade": self.MASK}
+        reel.check_polish(r, {**s, "polish": ok})
+        photo = {"shot": "P0", "id": "p1", "d": 1.5}
+        for shot, polish, words in ((s, {"slow": .25}, "half speed only"), (s, {"stabilise": True}, "no polish called"), (s, "slow", "half speed only"),
+                                    (s, {"grade": {}}, "mask"), (s, {"grade": {"mask": [1, 2, 0, 4]}}, "four numbers"), (s, {"noise": True}, "numbers"),
+                                    (s, {"noise": {"denoise": "lots"}}, "numbers"), ({**s, "in": 3.5}, {"slow": .5}, "too short"), (photo, {"slow": .5}, "photo")):
+            with self.subTest(polish=polish), self.assertRaises(RuntimeError) as e:
+                reel.check_polish(r, {**shot, "polish": polish})
+            self.assertIn(words, str(e.exception))
+
+    def test_without_the_app_cut_says_so_and_uses_the_plain_cut(self):
+        for path, words in ((None, "add POLISH_APP to .env"), (str(self.tmp / "gone.exe"), "Tried: " + str(self.tmp / "gone.exe"))):
+            if path:
+                os.environ["POLISH_APP"] = path
+            r = self.reel(slow=.5, noise={})
+            said = self.say(reel.cmd_cut, r, None)                                  # the second time round it tries again, and says so again
+            self.assertIn("Using the plain cut of V0, without half speed", said)
+            self.assertIn("without noise removal", said)
+            self.assertIn(words, said)
+            self.assertEqual(sorted(f.name for f in (r.work / "clips").iterdir()), ["v1_2.0_2.0.mp4", "v2_1.0_1.5.mp4"])
+        self.assertIn("shot 1 (V0) is in without half speed and noise removal", self.say(reel.cmd_build, r, None))
+        self.assertIn("with the plain cut for shot 1 (V0)", reel.build_state(r))
+        self.assertEqual(list(r.work.glob("polish-*")), [])                         # nothing temporary left behind
+
+    def test_every_slip_by_hand_still_gives_a_reel(self):
+        for polish in ("slow", {"wobble": 1}, {"noise": 3}, {"slow": 9, "grade": 7, "noise": "x"}):
+            with self.subTest(polish=polish):
+                self.shots[0]["polish"] = polish
+                r = self.reel()
+                self.assertIn("Using", self.say(reel.cmd_cut, r, None))
+                self.say(reel.cmd_build, r, None)
+                self.say(reel.cmd_status, r, None)
+                self.say(reel.cmd_show, r, None)
+
+    def test_a_failed_plain_cut_is_still_an_error(self):
+        with mock.patch.object(reel, "cut_video", side_effect=RuntimeError("no such file")), self.assertRaises(RuntimeError):
+            self.say(reel.cmd_cut, self.reel(), None)
+
+    def test_a_result_that_is_too_short_is_a_failure(self):
+        os.environ["POLISH_APP"] = sys.executable
+        r = self.reel(slow=.5)                                                      # 2 seconds on screen: 48 frames
+        for frames, words in ((20, "result was too short"), (48, "cut V0 with half speed")):
+            with mock.patch.multiple(reel.PolishApp, __enter__=lambda app: app, __exit__=lambda *a: None, place=lambda *a: [1],
+                                     run=lambda *a, **k: {}, export=lambda *a, **k: frames):
+                self.assertIn(words, self.say(reel.cmd_cut, r, None))
+            self.assertEqual(reel.clip_path(r, r.shots[0]).exists(), frames == 48)
+
+    def test_finished_clips_are_kept(self):
+        self.working_app()
+        r = self.reel(slow=.5)
+        self.assertIn("cut V0 with half speed", self.say(reel.cmd_cut, r, None))
+        self.assertEqual(self.say(reel.cmd_cut, r, None), "")
+
+    def test_a_reel_without_polish_builds_as_it_always_did(self):
+        r = self.reel()
+        self.say(reel.cmd_cut, r, None)
+        self.ran.clear()
+        self.say(reel.cmd_build, r, None)
+        clips, out = r.work / "clips", r.out
+        self.assertEqual(self.ran, [
+            ["-i", str(clips / "v1_2.0_2.0.mp4"), "-i", str(clips / "v2_1.0_1.5.mp4"), "-filter_complex",
+             "[0:v]trim=duration=2.0,setpts=PTS-STARTPTS,setsar=1[v0];[0:a]apad,atrim=duration=2.0,asetpts=PTS-STARTPTS[a0];"
+             "[1:v]trim=duration=1.5,setpts=PTS-STARTPTS,setsar=1[v1];[1:a]apad,atrim=duration=1.5,asetpts=PTS-STARTPTS[a1];"
+             "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][j];[j]alimiter=limit=0.8,afade=t=out:st=2.0:d=1.5[a]",
+             "-map", "[v]", "-map", "[a]", "-r", "24000/1001", "-c:v", "libx264", "-crf", "19", "-preset", "fast", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out / "r-natural.mp4")],
+            ["-i", str(out / "r-natural.mp4"), "-map", "0:v", "-c", "copy", "-movflags", "+faststart", str(out / "r-silent.mp4")]])
+        self.assertNotIn("Natural:", self.say(reel.cmd_status, r, None))
+
+    def test_noise_removal_leaves_the_silent_version_alone(self):
+        self.working_app()
+        r = self.reel()
+        self.say(reel.cmd_cut, r, None)
+        self.say(reel.cmd_build, r, None)
+        r = self.reel(noise=reel.NOISE)
+        said = self.say(reel.cmd_status, r, None)
+        self.assertIn("Silent:   up to date", said)
+        self.assertIn("Natural:  noise removal isn't up to date on shot 1 (V0)", said)
+        self.ran.clear()
+        self.assertEqual(self.say(reel.cmd_cut, r, None), "")                       # no picture to cut again
+        self.assertIn("Only the sound changed", self.say(reel.cmd_build, r, None))
+        self.assertEqual([a[-1] for a in self.ran], [str(r.out / "r-natural.mp4")])  # the silent file isn't written
+        self.assertIn(str(reel.sound_path(r, r.shots[0])), self.ran[0])
+        self.assertIn("Natural:  up to date", self.say(reel.cmd_status, r, None))
+
+    def test_slow_and_grade_make_a_build_out_of_date(self):
+        self.working_app()
+        for polish in ({"slow": .5}, {"grade": self.MASK}):
+            self.shots[0].pop("polish", None)
+            r = self.reel()
+            self.say(reel.cmd_cut, r, None)
+            self.say(reel.cmd_build, r, None)
+            r = self.reel(**polish)
+            self.assertIn("before the polish changed on shot 1 (V0)", reel.build_state(r))
+            self.say(reel.cmd_cut, r, None)
+            self.say(reel.cmd_build, r, None)
+            self.assertIn("up to date", reel.build_state(r))
+
+    def test_versions_notice_polish(self):
+        reel.save_version(self.reel(), "before")
+        r = self.reel(noise=reel.NOISE)
+        self.assertIn("the cut has changed since", self.say(reel.cmd_status, r, None))
+        self.assertEqual(reel.save_version(r, "after"), "v2")
+        self.say(reel.cmd_restore, r, self.args(1))
+        self.assertNotIn("polish", self.saved()[0])
+
+    def test_set_try_and_clear(self):
+        self.working_app()
+        said = self.say(reel.cmd_polish, self.reel(), self.args(1, "slow", trial=True))
+        self.assertIn("uses 1s of footage, 2 to 3s", said)
+        self.assertNotIn("polish", self.saved()[0])
+        self.say(reel.cmd_polish, self.reel(), self.args(1, "slow"))
+        self.shots = self.saved()
+        self.say(reel.cmd_polish, self.reel(), self.args(1, "noise", set=["denoise=60"]))
+        self.shots = self.saved()
+        self.assertEqual(self.shots[0]["polish"], {"slow": .5, "noise": {"highpass": 150, "denoise": 60}})      # every setting is stored
+        self.say(reel.cmd_polish, self.reel(), self.args(1, "slow", "off"))
+        self.assertEqual(list(self.saved()[0]["polish"]), ["noise"])
+        self.say(reel.cmd_polish, self.reel(), self.args(1, "off"))
+        self.assertNotIn("polish", self.saved()[0])
+
+    def test_grade_wants_an_oval_first(self):
+        self.working_app()
+        self.assertIn("grid.jpg", self.say(reel.cmd_polish, self.reel(), self.args(1, "grade")))
+        self.assertNotIn("polish", self.saved()[0])
+        self.assertIn("check.jpg", self.say(reel.cmd_polish, self.reel(), self.args(1, "grade", 540, 800, 300, 420, set=["highlights=-5"])))
+        self.shots = self.saved()
+        self.assertEqual(self.shots[0]["polish"]["grade"], {**reel.GRADE, **self.MASK, "highlights": -5})
+        self.say(reel.cmd_polish, self.reel(), self.args(1, "grade", set=["exposure=0.5"]))                     # keeps the oval
+        self.assertEqual(self.saved()[0]["polish"]["grade"], {**reel.GRADE, **self.MASK, "highlights": -5, "exposure": .5})
+
+    def test_polish_that_cannot_be_made_changes_nothing(self):
+        r = self.reel()
+        self.assertIn("is unchanged. The polish app isn't set up", self.stops(reel.cmd_polish, r, self.args(1, "slow")))
+        self.assertIn("no polish called stabilise", self.stops(reel.cmd_polish, r, self.args(1, "stabilise")))
+        self.assertIn("is unchanged", self.stops(reel.cmd_polish, r, self.args(1, "noise", set=["loud=3"])))
+        self.assertIn("numbers", self.stops(reel.cmd_polish, r, self.args(1, "noise", set=["denoise"])))
+        self.assertEqual(self.saved(), self.shots)
+
+    def test_swapping_a_shot_drops_its_polish(self):
+        r = self.reel(grade=self.MASK)                                              # the oval was placed on the old shot's face
+        self.assertIn("polish went with it", self.say(reel.cmd_swap, r, self.args(1, "V1@0")))
+        self.assertNotIn("polish", self.saved()[0])
+
+    def app_that(self, does):
+        """Start a real process that talks like the app, in Python."""
+        script = self.tmp / "app.py"
+        script.write_text("import json, sys, time\nfor line in sys.stdin:\n    m = json.loads(line)\n    if 'id' not in m: continue\n" + does, encoding="utf8")
+        os.environ["POLISH_APP"] = sys.executable
+        real = reel.subprocess.Popen
+        p = mock.patch.object(reel.subprocess, "Popen", lambda args, **how: real([sys.executable, str(script)], **how))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_app_never_sees_api_keys(self):
+        os.environ["GEMINI_API_KEY"] = "made-up"
+        self.app_that("    import os\n    print(json.dumps({'id': m['id'], 'error': {'message': 'keys: ' + str('GEMINI_API_KEY' in os.environ)}}), flush=True)\n")
+        with self.assertRaises(RuntimeError) as e, reel.PolishApp(self.tmp):
+            pass
+        self.assertIn("keys: False", str(e.exception))
+
+    def test_an_app_that_hangs_refuses_or_quits(self):
+        answer = "    print(json.dumps({'id': m['id'], 'result': {'isError': m['method'] == 'tools/call', 'content': [{'text': 'no such command'}]}}), flush=True)\n"
+        for does, limit, words in (("    time.sleep(60)\n", .5, "was stuck"), (answer, 60, "no such command"), ("    sys.exit()\n", 60, "stopped unexpectedly")):
+            self.app_that(does)
+            with self.subTest(words), mock.patch.object(reel, "POLISH_LIMIT", limit), self.assertRaises(RuntimeError) as e:
+                with reel.PolishApp(self.tmp):
+                    pass
+            self.assertIn(words, str(e.exception))
+            self.assertFalse(reel.PolishApp.one_at_a_time.locked())
+
+
 class Examples(unittest.TestCase):
     """examples/ is what strangers copy, so it has to follow the rules reel.py and SPEC.md set."""
     base = Path(__file__).resolve().parents[1] / "examples" / "lisbon-2025"
@@ -316,6 +578,8 @@ class Examples(unittest.TestCase):
         self.assertEqual(reel.off_beat(spec["shots"]), [])
         self.assertTrue(all(s["why"] and s["id"] for s in spec["shots"]))
         self.assertTrue(set(spec.get("music_start", {})) <= set(spec.get("music", {})))
+        for s in spec["shots"]:
+            self.assertLessEqual(set(reel.settings(s)), set(reel.POLISH))
         self.assertEqual(reel.picture(spec["shots"])[2], {"id": "d4e5f6071829", "in": 12.5, "d": 2.0, "brighten": 1.2})
 
 

@@ -10,11 +10,13 @@
 - [x] `status`, and one way in for new and existing reels
 - [x] Public: the editor is a skill in a normal Claude Code session, personal data lives in gitignored `trips/`, `ask --where`, build records, CI (2 Jan 2027)
 - [x] `TRIPS_ROOT` and `trips`: name a trip and the skill finds its folder (2 Jan 2027)
+- [x] `polish`: optional noise removal, half speed and face brightening for single shots (2 Jan 2027)
 
 ## Next
 - [ ] Mix natural sound under music (laughter, a wave) instead of choosing one or the other
 - [ ] Cut to a song: give its tempo, and shot lengths follow it
 - [ ] Taste notes: what the user keeps and drops, learned across reels, building on `trips/preferences.md`
+- [ ] Re-cut a shot when only `brighten` changes. Today `cut` sees the clip is there and skips it
 
 ## Later
 - [ ] Reels across trips ("best of the year"). Each reel reads one trip today

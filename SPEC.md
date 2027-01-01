@@ -41,7 +41,21 @@ If the folder isn't there, every command that takes a reel stops and says which 
 | `music` | Track name to Lyria prompt |
 | `music_start` | Optional. Track name to seconds to skip, to line up the beat |
 
-**A shot:** `shot` (label from the sheets, for people), `id` (Wander's ID, what the code uses), `in` (start second, videos only), `d` (length, a multiple of 0.5), `why`. Optional: `brighten` (gamma, e.g. 1.2), and for photos `sound` (`id`, `in`), which borrows audio from a video for the natural-sound version.
+**A shot:** `shot` (label from the sheets, for people), `id` (Wander's ID, what the code uses), `in` (start second, videos only), `d` (length, a multiple of 0.5), `why`. Optional: `brighten` (gamma, e.g. 1.2), and for photos `sound` (`id`, `in`), which borrows audio from a video for the natural-sound version. Videos can also have `polish`.
+
+### `polish`: optional fixes for one shot
+Any mix of the three. `polish` in `reel.py` writes them with every setting filled in, so the same settings give the same result.
+
+| Fix | Example | What it does |
+|---|---|---|
+| `noise` | `{"highpass": 150, "denoise": 90}` | Less wind and rumble: cuts sound below 150 Hz, then removes steady noise at 90%. Sound only |
+| `slow` | `0.5` | Half speed, and only half speed for now. **`d` stays the length on screen,** so a 2 s shot uses 1 s of footage, from `in`. The frames in between are made up from the movement. Its sound is slowed too, at the same pitch |
+| `grade` | `{"mask": [540, 800, 300, 420], "feather": 130, "exposure": 0.95, "shadows": 25, "highlights": -10}` | Brightens inside a soft oval and nowhere else. `mask` is centre x, centre y, width and height in the finished 1080 x 1920 picture, placed on the shot's **first** frame; it then follows the face. Replaces `brighten` on that shot |
+
+- A separate editing app makes them (`POLISH_APP` in `.env`, driven over MCP on stdin and stdout, with no window). FFmpeg first makes it a short 10-bit ProRes extract at the reel's size, so the app never opens an original, and FFmpeg makes the finished clip and does the final join.
+- `slow` and `grade` make a clip with their settings in its name. `noise` makes a separate `.wav`, so the picture is never cut again for it. Both stay in `work/<trip>/<reel>/clips/`, and are only made again when a setting changes.
+- If the app is missing, fails, or takes over 10 minutes, `cut` says so and uses the plain cut. `build` warns about each shot that is in without its polish. The next `cut` tries again.
+- A moment too short for `slow`, a photo, or a setting that isn't a number is refused by `polish`. `cut` warns and uses the plain cut.
 
 Labels such as V18 depend on the reel's dates and on what is archived in Wander. IDs don't, so old reels keep working.
 
@@ -70,7 +84,10 @@ Labels such as V18 depend on the reel's dates and on what is archived in Wander.
 | `<reel>-<track>.mp4` | Same picture, one per track in `music/` |
 | `<reel>-cover.jpg` | Cover |
 | `<reel>-storyboard.jpg` | Every shot, numbered |
-| `<reel>-built.json` | `built` (time) and `shots`: what the last `build` used. `status` compares its `id`, `in`, `d`, `brighten` and `sound` with `reel.json`, so editing a `why` doesn't make a build out of date |
+| `<reel>-polish-<shot>-<fix>.mp4` | Before and after, from `polish` |
+| `<reel>-built.json` | `built` (time) and `shots`: what the last `build` used. `status` compares its `id`, `in`, `d`, `brighten`, `sound` and `polish` with `reel.json`, so editing a `why` doesn't make a build out of date. `shots` holds the polish that was really used; if some wasn't ready, `wanted` holds what was asked for |
+
+`noise` never changes the silent version: `status` then shows a separate `Natural:` line, and `build` replaces only the sound.
 
 Video: 1080 x 1920, H.264, 23.976 fps (the camera's own rate), AAC 192 kbps. Music at -14 LUFS with a 1.5 s fade out.
 
