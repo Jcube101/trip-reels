@@ -429,6 +429,15 @@ class Polish(unittest.TestCase):
         with mock.patch.object(reel, "cut_video", side_effect=RuntimeError("no such file")), self.assertRaises(RuntimeError):
             self.say(reel.cmd_cut, self.reel(), None)
 
+    def test_a_result_that_is_too_short_is_a_failure(self):
+        os.environ["POLISH_APP"] = sys.executable
+        r = self.reel(slow=.5)                                                      # 2 seconds on screen: 48 frames
+        for frames, words in ((20, "result was too short"), (48, "cut V0 with half speed")):
+            with mock.patch.multiple(reel.PolishApp, __enter__=lambda app: app, __exit__=lambda *a: None, place=lambda *a: [1],
+                                     run=lambda *a, **k: {}, export=lambda *a, **k: frames):
+                self.assertIn(words, self.say(reel.cmd_cut, r, None))
+            self.assertEqual(reel.clip_path(r, r.shots[0]).exists(), frames == 48)
+
     def test_finished_clips_are_kept(self):
         self.working_app()
         r = self.reel(slow=.5)

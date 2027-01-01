@@ -1117,7 +1117,7 @@ def polish_video(reel, s, out):
         if "grade" in polish:
             clip, where = grade(home, clip, polish["grade"], footage(s))
         if "slow" in polish:                        # after grading, so the mask follows real frames, not invented ones
-            clip = slow(home, clip)
+            clip = slow(home, clip, s["d"])
         vf = f"fps={FPS},tpad=stop_mode=clone:stop_duration=1"
         if s.get("brighten") and "grade" not in polish:
             vf += f",eq=gamma={s['brighten']}"
@@ -1154,13 +1154,14 @@ def grade(home, clip, how, seconds):
     return out, where
 
 
-def slow(home, clip):
+def slow(home, clip, seconds):
     """Half speed. The frames in between are worked out from the movement (optical flow)."""
     out = home / "slow.mov"
     with PolishApp(home) as app:
         placed = app.place(clip, "V1")
         app.run("clip.speedDuration", clips=placed, speed=SLOW * 100, ripple=False, interpolation="opticalFlow")
-        app.export(out, **PRORES)
+        if app.export(out, **PRORES) < seconds * 23.976 - 3:        # the last frame or two can be missing where the video ends
+            raise RuntimeError(f"{app.name}'s result was too short.")
     return out
 
 
