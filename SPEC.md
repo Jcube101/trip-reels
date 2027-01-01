@@ -49,12 +49,12 @@ Any mix of the three. `polish` in `reel.py` writes them with every setting fille
 | Fix | Example | What it does |
 |---|---|---|
 | `noise` | `{"highpass": 150, "denoise": 90}` | Less wind and rumble: cuts sound below 150 Hz, then removes steady noise at 90%. Sound only |
-| `slow` | `0.5` | Half speed, and only half speed for now. **`d` stays the length on screen,** so a 2 s shot uses 1 s of footage, from `in`. The frames in between are made up from the movement. Its sound is slowed too, at the same pitch |
+| `slow` | `0.5` | Half speed, and only half speed for now. **`d` stays the length on screen,** so a 2 s shot uses 1 s of footage, from `in`. The frames in between are made up from the movement. Its sound isn't slowed: the natural version plays the original sound from `in` at normal speed for all of `d`, and fades to silence if the video ends sooner |
 | `grade` | `{"mask": [540, 800, 300, 420], "feather": 130, "exposure": 0.95, "shadows": 25, "highlights": -10}` | Brightens inside a soft oval and nowhere else. `mask` is centre x, centre y, width and height in the finished 1080 x 1920 picture, placed on the shot's **first** frame; it then follows the face. Replaces `brighten` on that shot |
 
-- A separate editing app makes them (`POLISH_APP` in `.env`, driven over MCP on stdin and stdout, with no window). FFmpeg first makes it a short 10-bit ProRes extract at the reel's size, so the app never opens an original, and FFmpeg makes the finished clip and does the final join.
-- `slow` and `grade` make a clip with their settings in its name. `noise` makes a separate `.wav`, so the picture is never cut again for it. Both stay in `work/<trip>/<reel>/clips/`, and are only made again when a setting changes.
-- If the app is missing, fails, or takes over 10 minutes, `cut` says so and uses the plain cut. `build` warns about each shot that is in without its polish. The next `cut` tries again.
+- [FilmCraft](https://getartcraft.com/apps/filmcraft) makes them: optional, alpha software, tested with version 0.21.1 (`POLISH_APP` in `.env` is the path of `filmcraft-cli`, driven over MCP on stdin and stdout, with no window). FFmpeg first makes it a short 10-bit ProRes extract at the reel's size, so FilmCraft never opens an original, and FFmpeg makes the finished clip and does the final join.
+- `slow` and `grade` make a clip with their settings in its name, as `brighten` does on its own. `noise` makes a separate `.wav`, so the picture is never cut again for it. Both stay in `work/<trip>/<reel>/clips/`, and are only made again when a setting changes.
+- If FilmCraft is missing, fails, or takes over 10 minutes, `cut` says so and uses the plain cut. `build` warns about each shot that is in without its polish. The next `cut` tries again.
 - A moment too short for `slow`, a photo, or a setting that isn't a number is refused by `polish`. `cut` warns and uses the plain cut.
 
 Labels such as V18 depend on the reel's dates and on what is archived in Wander. IDs don't, so old reels keep working.

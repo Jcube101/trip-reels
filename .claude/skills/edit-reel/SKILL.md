@@ -48,10 +48,10 @@ Three optional fixes for a single video shot: `noise` (wind and rumble), `slow` 
 - **Suggest one only when a shot needs it:** the user mentions wind, a face you looked at is too dark to read, or a short moment goes by too fast. First ask whether a better clip would fix it. Never polish a whole reel.
 - **Show it, then wait.** `polish <trip>/<reel> 5 noise --try` makes a before-and-after without changing the reel. Open it, say what to look or listen for, and wait for a yes. Then run it again without `--try`. A no means nothing to undo.
 - **You can't hear noise removal or watch slow motion.** Say so; the user judges.
-- **`slow` keeps the shot's length on screen,** so it shows only the first half of the moment. Check with `close` that the best part is in that half, or start later. Half the frames are made up, so look for smeared hands and faces.
+- **`slow` keeps the shot's length on screen,** so it shows only the first half of the moment. Check with `close` that the best part is in that half, or start later. Half the frames are made up, so look for smeared hands and faces. In the natural version its sound plays at normal speed, past the part the picture shows.
 - **`grade`:** run it without numbers, view the frame it names, and read the oval off the grid: centre x, centre y, width, height, covering the face but not the hair. Run it with those numbers, then view the check picture. If the oval has left the face in the first, middle or last frame, or there's a halo, move it or drop the idea. Never show the user one you haven't checked.
 - **Keep it natural.** No flashy effects or transitions unless the user asks.
-- If it says the polish app isn't set up or failed, tell the user in one line and carry on with the plain cut.
+- If it says FilmCraft isn't set up or failed, tell the user in one line and carry on with the plain cut.
 
 ## Taste
 - One idea per reel. Every shot earns its place or goes.

@@ -302,7 +302,7 @@ class Backup(unittest.TestCase):
 
 
 class Polish(unittest.TestCase):
-    """Optional fixes for single shots. FFmpeg and the editing app are stand-ins: neither is needed here."""
+    """Optional fixes for single shots. FFmpeg and FilmCraft are stand-ins: neither is needed here."""
     MASK = {"mask": [540, 800, 300, 420]}
 
     def setUp(self):
@@ -378,10 +378,34 @@ class Polish(unittest.TestCase):
         self.assertEqual(graded, reel.clip_path(r, {**bright, "polish": {"grade": self.MASK}}).name)    # grade replaces brighten
         self.assertNotEqual(name(slow=.5), reel.clip_path(r, {**bright, "polish": {"slow": .5}}).name)
 
+    def test_brighten_is_in_the_name_only_when_set(self):
+        r, s = self.reel(), self.shots[0]
+        name = lambda **extra: reel.clip_path(r, {**s, **extra}).name
+        self.assertEqual(name(brighten=1.2), "v1_2.0_2.0_b1.2.mp4")
+        self.assertEqual({name(), name(brighten=None), name(brighten=0)}, {"v1_2.0_2.0.mp4"})
+        self.say(reel.cmd_cut, r, None)
+        self.shots[0]["brighten"] = 1.3
+        self.assertEqual(self.say(reel.cmd_cut, self.reel(), None), "cut V0\n")     # that shot, and no other
+
+    def test_slow_shots_keep_normal_speed_sound(self):
+        r, s = self.reel(), {**self.shots[1], "polish": {"slow": .5}}               # V1 is 4 seconds long
+        def cut(**extra):
+            self.ran.clear()
+            with mock.patch.object(reel, "slow", lambda home, clip, seconds: clip):
+                reel.polish_video(r, {**s, **extra}, self.tmp / "out.mp4")
+            return self.ran[-1]
+        fits = cut()
+        self.assertEqual(fits[fits.index("-ss"):fits.index("-ss") + 4], ["-ss", "1.0", "-t", "1.5"])     # all of `d`, not half
+        self.assertEqual(fits[fits.index("-af") + 1], reel.level(1.5))
+        self.assertNotIn("atempo", " ".join(fits))
+        short = cut(**{"in": 3.0})                                                  # 1 second of sound left for 1.5 on screen
+        self.assertIn("afade=t=out:st=0.70:d=0.25", short[short.index("-af") + 1])
+
     def test_sound_names(self):
         r, s = self.reel(), self.shots[0]
         name = lambda **polish: reel.sound_path(r, {**s, "polish": polish}).name
-        self.assertEqual(len({name(), name(noise={}), name(noise={"denoise": 50}), name(noise={}, slow=.5)}), 4)
+        self.assertEqual(len({name(), name(noise={}), name(noise={"denoise": 50})}), 3)
+        self.assertEqual(name(noise={}), name(noise={}, slow=.5))                   # slow shots keep normal-speed sound
         self.assertEqual(name(noise={}), name(noise={}, grade=self.MASK))
 
     def test_slow_uses_half_the_footage(self):
@@ -524,7 +548,7 @@ class Polish(unittest.TestCase):
 
     def test_polish_that_cannot_be_made_changes_nothing(self):
         r = self.reel()
-        self.assertIn("is unchanged. The polish app isn't set up", self.stops(reel.cmd_polish, r, self.args(1, "slow")))
+        self.assertIn("is unchanged. FilmCraft isn't set up", self.stops(reel.cmd_polish, r, self.args(1, "slow")))
         self.assertIn("no polish called stabilise", self.stops(reel.cmd_polish, r, self.args(1, "stabilise")))
         self.assertIn("is unchanged", self.stops(reel.cmd_polish, r, self.args(1, "noise", set=["loud=3"])))
         self.assertIn("numbers", self.stops(reel.cmd_polish, r, self.args(1, "noise", set=["denoise"])))

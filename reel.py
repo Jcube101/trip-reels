@@ -28,7 +28,7 @@ Every command is  python reel.py <command> <trip>/<reel> [...]   (trips and back
     preview                      fast, small, numbered cut of the whole reel
     save "calmer start"          keep this version | versions | restore 2
 
-  Polish one shot with a separate editing app (free, optional; makes a before-and-after video)
+  Polish one shot with FilmCraft (free, optional; makes a before-and-after video)
     polish 5 noise               less wind and rumble. Sound only: the picture isn't touched
     polish 5 slow                half speed. The shot stays as long on screen, so it uses half the footage
     polish 5 grade               the shot's first frame with a grid, for placing an oval on the face; then
@@ -62,7 +62,7 @@ DECISION_USD = 0.10         # per million input tokens, output is free, checked 
 TOKENS_EACH = 2000          # per moment, for the estimate. The first real run (905 moments, 2 Jan 2027) used about 1,980
 MOMENT = 4.0                # seconds of video scored together, as three frames side by side
 
-# Polish: optional fixes for single shots, made by a separate editing app (POLISH_APP in .env), at the settings that worked on real footage. `reel.json` stores what each shot used.
+# Polish: optional fixes for single shots, made by FilmCraft (POLISH_APP in .env), at the settings that worked on real footage. `reel.json` stores what each shot used.
 SLOW = 0.5                  # half speed only
 NOISE = {"highpass": 150, "denoise": 90}                                        # Hz, percent
 GRADE = {"exposure": 0.95, "shadows": 25, "highlights": -10, "feather": 130}    # inside the oval only; feather in pixels
@@ -773,11 +773,12 @@ def cmd_restore(reel, a):
 # ---------- 2. cut and build ----------
 
 def clip_path(reel, s):
-    """Slow motion and grading add their settings to the name, so changing them makes a new clip and keeps the old one."""
+    """Brightening, slow motion and grading are in the name, so changing them makes a new clip and keeps the old one."""
     fixes = look(s)
     if fixes and "grade" not in fixes:
         fixes["brighten"] = s.get("brighten")       # a graded clip starts from the original, without `brighten`
-    return reel.work / "clips" / f"{s['id']}_{s.get('in', 0)}_{s['d']}{'_p' + tag(fixes) if fixes else ''}.mp4"
+    extra = "_p" + tag(fixes) if fixes else f"_b{s['brighten']}" if s.get("brighten") else ""
+    return reel.work / "clips" / f"{s['id']}_{s.get('in', 0)}_{s['d']}{extra}.mp4"
 
 
 def tag(settings):
@@ -787,9 +788,12 @@ def tag(settings):
 FILL = f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},fps={FPS}"
 
 
-def level(d):
-    """Every shot's sound: one loudness, and tiny fades so cuts don't click."""
-    return f"loudnorm=I=-18:TP=-2,aresample=48000,afade=t=in:d=0.06,afade=t=out:st={d - .06:.2f}:d=0.06"
+def level(d, left=None):
+    """Every shot's sound: one loudness, and tiny fades so cuts don't click.
+
+    `left` is how much footage there is from `in`. If the sound ends before the shot does, it fades out over its last moments."""
+    end = f"{d - .06:.2f}:d=0.06" if left is None or left >= d else f"{max(0, left - .3):.2f}:d=0.25"
+    return f"loudnorm=I=-18:TP=-2,aresample=48000,afade=t=in:d=0.06,afade=t=out:st={end}"
 
 
 def cut_video(reel, s, out):
@@ -913,7 +917,7 @@ def cmd_cover(reel, a):
     print(out.name)
 
 
-# ---------- polish: fixes for single shots, made by a separate editing app ----------
+# ---------- polish: fixes for single shots, made by FilmCraft ----------
 
 POLISH = {"slow": "half speed", "grade": "a brighter face", "noise": "noise removal"}
 
@@ -953,11 +957,6 @@ def polish_note(s):
 def footage(s):
     """Seconds of the original a shot uses. `d` is always its length on screen."""
     return s["d"] * SLOW if "slow" in settings(s) else s["d"]
-
-
-def heard(s):
-    """Seconds of original sound to read: a touch extra when slowing it, because stretching loses the last few hundredths."""
-    return footage(s) + (.1 if "slow" in settings(s) else 0)
 
 
 def used(reel, s):
@@ -1000,7 +999,7 @@ def without_secrets(env):
 
 
 class PolishApp:
-    """One session of the editing app, with no window, driven by its own commands over MCP. Only ever given files inside `home`, never an original.
+    """One FilmCraft session, with no window, driven by its own commands over MCP. Tested with version 0.21.1. Only ever given files inside `home`, never an original.
 
     Every problem (not installed, a refused command, stuck, a missing result) is an exception, and `cut` falls back."""
     one_at_a_time = threading.Lock()
@@ -1008,9 +1007,9 @@ class PolishApp:
     def __init__(self, home):
         path = os.environ.get("POLISH_APP")
         if not path:
-            raise RuntimeError("The polish app isn't set up: add POLISH_APP to .env, the full path of its command-line program.")
+            raise RuntimeError("FilmCraft isn't set up: add POLISH_APP to .env, the full path of filmcraft-cli.")
         if not Path(path).is_file():
-            raise RuntimeError(f"Can't find the polish app. Tried: {path}. Check POLISH_APP in .env.")
+            raise RuntimeError(f"Can't find FilmCraft. Tried: {path}. Check POLISH_APP in .env.")
         self.name = Path(path).stem
         self.exe, self.home, self.calls, self.stuck = path, Path(home), 0, False
 
@@ -1126,9 +1125,9 @@ def polish_video(reel, s, out):
         vf = f"fps={FPS},tpad=stop_mode=clone:stop_duration=1"
         if s.get("brighten") and "grade" not in polish:
             vf += f",eq=gamma={s['brighten']}"
-        stretch = f"atempo={SLOW}," if "slow" in polish else ""
-        ffmpeg("-i", clip, "-ss", s["in"], "-t", heard(s), "-i", reel.original(reel.item(s)), "-map", "0:v:0", "-map", "1:a:0",
-               "-vf", vf + ",format=yuv420p", "-af", stretch + level(s["d"]), "-t", s["d"], "-ac", 2, "-c:v", "libx264", "-crf", 17,
+        # the sound always plays at normal speed, for as long as the shot is on screen: a slow shot hears past what it shows
+        ffmpeg("-i", clip, "-ss", s["in"], "-t", s["d"], "-i", reel.original(reel.item(s)), "-map", "0:v:0", "-map", "1:a:0",
+               "-vf", vf + ",format=yuv420p", "-af", level(s["d"], reel.item(s)["dur"] - s["in"]), "-t", s["d"], "-ac", 2, "-c:v", "libx264", "-crf", 17,
                "-preset", "fast", "-c:a", "aac", "-b:a", "192k", out)
         if where:
             clip_path(reel, s).with_suffix(".json").write_text(json.dumps(where), encoding="utf8")
@@ -1175,7 +1174,7 @@ def sound_path(reel, s):
     noise = settings(s).get("noise")
     if not noise:
         return clip_path(reel, s)
-    return reel.work / "clips" / f"{s['id']}_{s.get('in', 0)}_{s['d']}_s{tag({'noise': noise, 'slow': 'slow' in settings(s)})}.wav"
+    return reel.work / "clips" / f"{s['id']}_{s.get('in', 0)}_{s['d']}_s{tag(noise)}.wav"
 
 
 def make_sound(reel, s):
@@ -1185,15 +1184,14 @@ def make_sound(reel, s):
     check_polish(reel, s)
     home, noise, part = scratch(reel), settings(s)["noise"], final.with_name("part-" + final.name)
     try:
-        ffmpeg("-ss", s["in"], "-t", heard(s), "-i", reel.original(reel.item(s)), "-map", "0:a:0", "-ac", 2, "-ar", 48000,
+        ffmpeg("-ss", s["in"], "-t", s["d"], "-i", reel.original(reel.item(s)), "-map", "0:a:0", "-ac", 2, "-ar", 48000,
                "-c:a", "pcm_s16le", home / "extract.wav")
         with PolishApp(home) as app:
             a = app.place(home / "extract.wav", "A1")[0]
             app.effect(a, "highpass", cutoff=noise["highpass"])
             app.effect(a, "denoise", amount=noise["denoise"])
             app.export(home / "clean.wav", format="wav", audio=True)
-        stretch = f"atempo={SLOW}," if "slow" in settings(s) else ""
-        ffmpeg("-i", home / "clean.wav", "-af", stretch + level(s["d"]), "-t", s["d"], "-ac", 2, "-c:a", "pcm_s16le", part)
+        ffmpeg("-i", home / "clean.wav", "-af", level(s["d"], reel.item(s)["dur"] - s["in"]), "-t", s["d"], "-ac", 2, "-c:a", "pcm_s16le", part)
         os.replace(part, final)
     finally:
         shutil.rmtree(home, ignore_errors=True)
@@ -1304,7 +1302,7 @@ def cmd_polish(reel, a):
     print(f"{POLISH[fix].capitalize()} on shot {n + 1} ({s['shot']}): {time.time() - began:.0f}s")
     if fix == "slow":
         print(f"{s['d']:g}s on screen now uses {footage(after):g}s of footage, {s['in']:g} to {s['in'] + footage(after):g}s. "
-              "Half the frames are made up by the computer.")
+              "Half the frames are made up by the computer. Its sound stays at normal speed.")
     if "grade" in settings(after) and fix != "noise":
         print(f"Check the oval stays on the face: {mask_check(reel, after)}")
         if fix == "grade" and s.get("brighten"):
