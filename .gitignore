@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+work/
+reels/**/*.mp4
+reels/**/*.mov
+*.jpg
+*.jpeg
+*.png
+*.heic
+*.mp3
+*.wav
+trip.js
+trip.json
+overrides.json
+__pycache__/
